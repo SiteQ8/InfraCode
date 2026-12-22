@@ -1,293 +1,196 @@
-"""
-InfraCode REST API Server
-FastAPI-based API with JWT auth, rate limiting, and CORS.
-Serves both the API endpoints and the GUI static files.
+"""The same work as the command line, over HTTP, and the web page that uses it.
+
+There is no sign in, so it listens on this machine only. Put it behind something that knows who is asking
+before you let anybody else reach it.
 """
 
 import os
 import sys
-import json
-import hashlib
-import logging
-import secrets
-from datetime import datetime, timezone, timedelta
 from pathlib import Path
-from typing import Optional
+from urllib.parse import urlsplit
 
-# Add project root
-sys.path.insert(0, str(Path(__file__).parent.parent))
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
 
 try:
-    from fastapi import FastAPI, HTTPException, Depends, Request
-    from fastapi.middleware.cors import CORSMiddleware
-    from fastapi.staticfiles import StaticFiles
+    from fastapi import FastAPI, HTTPException, Request
+    from fastapi.middleware.trustedhost import TrustedHostMiddleware
     from fastapi.responses import FileResponse, JSONResponse
-    from pydantic import BaseModel
-    HAS_FASTAPI = True
+    from fastapi.staticfiles import StaticFiles
+    from pydantic import AliasChoices, BaseModel, Field
 except ImportError:
-    HAS_FASTAPI = False
+    sys.exit('The web page needs two more packages: pip install -e ".[api]"')
 
+from core import __version__
 from core.engine import InfraEngine
-from core.state import StateManager
-from core.plan import PlanEngine
-from core.security.scanner import SecurityScanner
+from core.providers import PROVIDERS
 from core.security.compliance import ComplianceEngine
-from core.security.vault import SecretVault
+from core.security.scanner import SecurityScanner
+from core.state import StateManager
 from core.versioning.version_control import VersionControl
 
-
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger("infracode.api")
-
-# ── Configuration ────────────────────────────────────────────────────────
-
-SECRET_KEY = os.environ.get("INFRACODE_SECRET_KEY", secrets.token_hex(32))
-ALLOWED_ORIGINS = os.environ.get("INFRACODE_ALLOWED_ORIGINS", "http://localhost:8080,http://localhost:3000").split(",")
-API_PORT = int(os.environ.get("INFRACODE_PORT", 8000))
-GUI_DIR = Path(__file__).parent.parent / "gui"
-
-# ── Service instances ────────────────────────────────────────────────────
-
-state_manager = StateManager()
-engine = InfraEngine(state_manager=state_manager)
-plan_engine = PlanEngine()
-scanner = SecurityScanner()
-compliance_engine = ComplianceEngine()
-vault = SecretVault()
-version_control = VersionControl()
-
-# ── FastAPI App ──────────────────────────────────────────────────────────
-
-if HAS_FASTAPI:
-    app = FastAPI(
-        title="InfraCode API",
-        description="Infrastructure as Code Platform API",
-        version="1.0.0",
-        docs_url="/api/docs",
-        redoc_url="/api/redoc",
-    )
-
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=ALLOWED_ORIGINS,
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
-
-    # ── Request Models ───────────────────────────────────────────────
-
-    class TemplateInput(BaseModel):
-        content: str
-        format: str = "yaml"
-        variables: dict = {}
-
-    class ApplyRequest(BaseModel):
-        template_content: str
-        format: str = "yaml"
-        variables: dict = {}
-        auto_approve: bool = False
-
-    class SecretInput(BaseModel):
-        key: str
-        value: str
-        metadata: dict = {}
-
-    class ValidateRequest(BaseModel):
-        content: str
-        format: str = "yaml"
-
-    # ── Audit Middleware ──────────────────────────────────────────────
-
-    @app.middleware("http")
-    async def audit_middleware(request: Request, call_next):
-        start_time = datetime.now(timezone.utc)
-        response = await call_next(request)
-
-        # Log API access
-        duration = (datetime.now(timezone.utc) - start_time).total_seconds()
-        logger.info(
-            f"API {request.method} {request.url.path} "
-            f"status={response.status_code} duration={duration:.3f}s "
-            f"ip={request.client.host if request.client else 'unknown'}"
-        )
-        return response
-
-    # ── Health ────────────────────────────────────────────────────────
-
-    @app.get("/api/health")
-    async def health():
-        return {
-            "status": "healthy",
-            "version": "1.0.0",
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-            "components": {
-                "state_manager": "active",
-                "engine": "active",
-                "vault": "active",
-            }
-        }
-
-    # ── Template Operations ──────────────────────────────────────────
-
-    @app.post("/api/validate")
-    async def validate_template(req: ValidateRequest):
-        try:
-            template = engine.parser.parse_string(req.content, fmt=req.format)
-            engine._build_graph(template)
-            errors = engine.validate_template(template)
-            return {"valid": not any(e["level"] == "error" for e in errors), "issues": errors}
-        except Exception as e:
-            raise HTTPException(status_code=400, detail=str(e))
-
-    @app.post("/api/plan")
-    async def plan(req: TemplateInput):
-        try:
-            template = engine.parser.parse_string(req.content, fmt=req.format)
-            if req.variables:
-                template = engine.parser.interpolate_variables(template, req.variables)
-            engine._build_graph(template)
-            plan_data = engine.plan(template)
-            plan_obj = plan_engine.generate_plan(template.resources, state_manager.get_resources(), template.name)
-            return {"plan": plan_obj.to_dict(), "text": plan_obj.format_text()}
-        except Exception as e:
-            raise HTTPException(status_code=400, detail=str(e))
-
-    @app.post("/api/apply")
-    async def apply(req: ApplyRequest):
-        try:
-            template = engine.parser.parse_string(req.template_content, fmt=req.format)
-            if req.variables:
-                template = engine.parser.interpolate_variables(template, req.variables)
-            engine._build_graph(template)
-            plan_data = engine.plan(template)
-
-            change = version_control.record_change(
-                action="apply",
-                template=template.name,
-                resources=[a["resource_id"] for a in plan_data["actions"]],
-                plan_summary=plan_data["summary"],
-            )
-
-            lock = state_manager.acquire_lock(owner="api", operation="apply")
-            try:
-                results = engine.apply(plan_data, auto_approve=req.auto_approve)
-                version_control.update_status(change.change_id, results["status"])
-                return {"results": results, "change_id": change.change_id}
-            finally:
-                state_manager.release_lock(lock.lock_id)
-        except PermissionError as e:
-            raise HTTPException(status_code=403, detail=str(e))
-        except Exception as e:
-            raise HTTPException(status_code=400, detail=str(e))
-
-    # ── Security Scan ────────────────────────────────────────────────
-
-    @app.post("/api/scan")
-    async def scan_template(req: TemplateInput):
-        try:
-            template = engine.parser.parse_string(req.content, fmt=req.format)
-            findings = scanner.scan_template(template)
-            report = scanner.generate_report(findings)
-            return report
-        except Exception as e:
-            raise HTTPException(status_code=400, detail=str(e))
-
-    @app.post("/api/compliance")
-    async def assess_compliance(req: TemplateInput):
-        try:
-            template = engine.parser.parse_string(req.content, fmt=req.format)
-            reports = compliance_engine.assess(template)
-            return {"reports": [r.to_dict() for r in reports]}
-        except Exception as e:
-            raise HTTPException(status_code=400, detail=str(e))
-
-    # ── State Management ─────────────────────────────────────────────
-
-    @app.get("/api/state")
-    async def get_state():
-        return {
-            "resources": state_manager.get_resources(),
-            "resource_count": len(state_manager.get_resources()),
-        }
-
-    @app.get("/api/state/versions")
-    async def state_versions():
-        return {"versions": state_manager.list_versions()}
-
-    @app.post("/api/state/rollback/{serial}")
-    async def rollback_state(serial: int):
-        try:
-            result = state_manager.rollback(serial)
-            return result
-        except FileNotFoundError:
-            raise HTTPException(status_code=404, detail=f"Version {serial} not found")
-
-    # ── History ──────────────────────────────────────────────────────
-
-    @app.get("/api/history")
-    async def get_history(limit: int = 50):
-        return {"history": version_control.get_history(limit=limit)}
-
-    # ── Vault ────────────────────────────────────────────────────────
-
-    @app.get("/api/vault/list")
-    async def list_secrets():
-        return {"secrets": vault.list_secrets()}
-
-    @app.post("/api/vault/set")
-    async def set_secret(req: SecretInput):
-        vault.set_secret(req.key, req.value, req.metadata)
-        return {"status": "stored", "key": req.key}
-
-    @app.get("/api/vault/get/{key}")
-    async def get_secret(key: str):
-        value = vault.get_secret(key, user="api")
-        if value is None:
-            raise HTTPException(status_code=404, detail=f"Secret '{key}' not found")
-        return {"key": key, "value": "***REDACTED***"}  # Never return raw secrets via API
-
-    # ── Provider Info ────────────────────────────────────────────────
-
-    @app.get("/api/providers")
-    async def list_providers():
-        from core.providers.aws import AWS_RESOURCE_SCHEMAS
-        from core.providers.azure import AZURE_RESOURCE_SCHEMAS
-        from core.providers.gcp import GCP_RESOURCE_SCHEMAS
-        from core.providers.kubernetes import K8S_RESOURCE_SCHEMAS
-
-        return {
-            "providers": {
-                "aws": {"resource_types": list(AWS_RESOURCE_SCHEMAS.keys()), "count": len(AWS_RESOURCE_SCHEMAS)},
-                "azure": {"resource_types": list(AZURE_RESOURCE_SCHEMAS.keys()), "count": len(AZURE_RESOURCE_SCHEMAS)},
-                "gcp": {"resource_types": list(GCP_RESOURCE_SCHEMAS.keys()), "count": len(GCP_RESOURCE_SCHEMAS)},
-                "kubernetes": {"resource_types": list(K8S_RESOURCE_SCHEMAS.keys()), "count": len(K8S_RESOURCE_SCHEMAS)},
-            }
-        }
-
-    # ── GUI Serving ──────────────────────────────────────────────────
-
-    @app.get("/")
-    async def serve_gui():
-        gui_file = GUI_DIR / "index.html"
-        if gui_file.exists():
-            return FileResponse(str(gui_file))
-        return JSONResponse({"message": "InfraCode API v1.0.0 — GUI at /gui/index.html"})
+app = FastAPI(title="InfraCode", version=__version__, docs_url="/api/docs", redoc_url=None)
+# a page on another site cannot reach the API by giving its own name to this address
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=os.environ.get("INFRACODE_ALLOWED_HOSTS", "localhost,127.0.0.1").split(","))
 
 
-def run_server():
-    """Start the API server."""
-    if not HAS_FASTAPI:
-        print("FastAPI not installed. Install with: pip install fastapi uvicorn")
-        print("API docs would be available at http://localhost:8000/api/docs")
-        return
+@app.middleware("http")
+async def own_page_only(request: Request, call_next):
+    """A page of another site may not change anything here, even when it is open in the same browser."""
+    origin = request.headers.get("origin")
+    if request.method != "GET" and origin and urlsplit(origin).netloc != request.headers.get("host"):
+        return JSONResponse({"detail": "this request comes from another site"}, status_code=403)
+    return await call_next(request)
 
+
+app.mount("/gui", StaticFiles(directory=ROOT / "gui"), name="gui")
+
+
+class Template(BaseModel):
+    content: str = Field(validation_alias=AliasChoices("content", "template_content"))
+    format: str = "yaml"
+    variables: dict = {}
+
+
+class Apply(Template):
+    auto_approve: bool = False
+
+
+@app.exception_handler(ValueError)
+@app.exception_handler(RuntimeError)
+@app.exception_handler(FileNotFoundError)
+async def explain(request: Request, error: Exception):
+    return JSONResponse({"detail": str(error)}, status_code=404 if isinstance(error, FileNotFoundError) else 400)
+
+
+def load(request: Template, partial: bool = True):
+    engine = InfraEngine(StateManager())
+    given = {name: value for name, value in request.variables.items() if value not in (None, "")}
+    return engine, engine.load_string(request.content, request.format, given, partial)
+
+
+@app.get("/")
+def page():
+    return FileResponse(ROOT / "gui" / "index.html")
+
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok", "version": __version__}
+
+
+@app.get("/api/templates")
+def templates():
+    """The templates that come with InfraCode."""
+    found = []
+    for path in sorted((ROOT / "templates").glob("*/*.yaml")):
+        template = InfraEngine().parser.parse_file(str(path))
+        found.append({
+            "file": path.relative_to(ROOT / "templates").as_posix(),
+            "name": template.name,
+            "description": template.description,
+            "provider": template.provider,
+            "content": path.read_text(encoding="utf-8"),
+        })
+    return {"templates": found}
+
+
+@app.get("/api/providers")
+def providers():
+    return {"providers": {name: {"resource_types": list(schemas), "count": len(schemas)} for name, schemas in PROVIDERS.items()}}
+
+
+@app.post("/api/validate")
+def validate(request: Template):
+    engine, template = load(request)
+    issues = engine.validate_template(template)
+    return {
+        "valid": not any(issue["level"] == "error" for issue in issues),
+        "issues": issues,
+        "resources": len(template.resources),
+        "variables": template.variables,
+    }
+
+
+def checked_plan(request: Template):
+    engine, template = load(request, partial=False)
+    errors = [issue for issue in engine.validate_template(template) if issue["level"] == "error"]
+    if errors:
+        raise ValueError("; ".join(f"{issue['resource'] or template.name}: {issue['message']}" for issue in errors))
+    return engine, template, engine.plan(template)
+
+
+@app.post("/api/plan")
+def plan(request: Template):
+    _, _, planned = checked_plan(request)
+    return {"plan": planned["plan"].to_dict(), "text": planned["plan"].format_text()}
+
+
+@app.post("/api/apply")
+def apply(request: Apply):
+    if not request.auto_approve:
+        raise HTTPException(403, "the plan has to be approved: send auto_approve as true")
+    engine, template, planned = checked_plan(request)
+    history = VersionControl()
+    lock = engine.state_manager.acquire_lock("the web page", "apply")
+    try:
+        touched = [item["resource_id"] for item in planned["actions"] if item["action"] != "no-op"]
+        change = history.record_change("apply", template.name, "the web page", touched, planned["summary"])
+        results = engine.apply(planned, auto_approve=True)
+        history.update_status(change.change_id, results["status"])
+    finally:
+        engine.state_manager.release_lock(lock.lock_id)
+    return {"results": results, "change_id": change.change_id}
+
+
+@app.post("/api/scan")
+def scan(request: Template):
+    _, template = load(request)
+    return SecurityScanner.generate_report(SecurityScanner().scan_template(template))
+
+
+@app.post("/api/compliance")
+def compliance(request: Template):
+    _, template = load(request)
+    return {"reports": [report.to_dict() for report in ComplianceEngine().assess(template)]}
+
+
+@app.get("/api/state")
+def state():
+    manager = StateManager()
+    return {"resources": manager.get_resources(), "resource_count": len(manager.get_resources()), "serial": manager.serial, "encrypted": manager.encrypted}
+
+
+@app.get("/api/state/versions")
+def versions():
+    return {"versions": StateManager().list_versions()[::-1]}
+
+
+@app.post("/api/state/rollback/{serial}")
+def rollback(serial: int):
+    manager, history = StateManager(), VersionControl()
+    lock = manager.acquire_lock("the web page", "rollback")
+    try:
+        result = manager.rollback(serial)
+        change = history.record_change("rollback", f"to version {serial}", "the web page")
+        history.update_status(change.change_id, "success")
+    finally:
+        manager.release_lock(lock.lock_id)
+    return result
+
+
+@app.get("/api/history")
+def history(limit: int = 50):
+    return {"history": VersionControl().get_history(limit)}
+
+
+def run_server(port: int = 0) -> int:
     import uvicorn
-    print(f"Starting InfraCode API on http://0.0.0.0:{API_PORT}")
-    print(f"API Docs: http://localhost:{API_PORT}/api/docs")
-    print(f"GUI: http://localhost:{API_PORT}/")
-    uvicorn.run(app, host="0.0.0.0", port=API_PORT, log_level="info")
+    port = port or int(os.environ.get("INFRACODE_PORT", "8000"))
+    print(f"InfraCode is at http://localhost:{port}  (Ctrl+C stops it)")
+    uvicorn.run(app, host=os.environ.get("INFRACODE_HOST", "127.0.0.1"), port=port, log_level="warning")
+    return 0
 
 
 if __name__ == "__main__":
-    run_server()
+    sys.exit(run_server())

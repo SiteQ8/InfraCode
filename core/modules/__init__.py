@@ -1,1 +1,1 @@
-"""InfraCode Reusable Infrastructure Modules."""
+"""Functions that return resources, to build a template from Python."""

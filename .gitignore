@@ -11,11 +11,10 @@ venv/
 .venv/
 env/
 
-# State files (contain sensitive infrastructure state)
+# The state, the history and the vault
 *.tfstate
 *.tfstate.backup
-.infracode/state/*.json
-!.infracode/state/.gitkeep
+.infracode/
 
 # Secrets & credentials
 .env

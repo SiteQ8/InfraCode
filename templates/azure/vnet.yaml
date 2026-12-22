@@ -2,7 +2,7 @@ infracode:
   version: "1.0"
 
 name: azure-vnet-production
-description: Production Azure Virtual Network
+description: A virtual network with three subnets, a rule for HTTPS and a key vault
 provider: azure
 
 variables:
@@ -13,6 +13,9 @@ variables:
     type: string
     default: eastus
   resource_group:
+    type: string
+    required: true
+  tenant_id:
     type: string
     required: true
 

@@ -2,7 +2,7 @@ infracode:
   version: "1.0"
 
 name: aws-vpc-production
-description: Production VPC with multi-AZ public and private subnets
+description: A network with public and private subnets in two zones, open to HTTPS
 provider: aws
 
 variables:
@@ -78,7 +78,7 @@ resources:
   web-security-group:
     type: aws_security_group
     name: "${var.environment}-web-sg"
-    description: "Web tier — HTTPS only"
+    description: HTTPS to the web tier
     vpc_id: "${main-vpc.vpc_id}"
     ingress:
       - from_port: 443

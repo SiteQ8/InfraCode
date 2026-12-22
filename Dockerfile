@@ -1,30 +1,21 @@
 FROM python:3.12-slim
 
-LABEL maintainer="Ali AlEnezi <Site@hotmail.com>"
-LABEL description="InfraCode — Infrastructure as Code Platform"
+LABEL org.opencontainers.image.title="InfraCode"
+LABEL org.opencontainers.image.authors="Ali AlEnezi"
+LABEL org.opencontainers.image.source="https://github.com/SiteQ8/InfraCode"
 
-# Security: run as non-root
-RUN groupadd -r infracode && useradd -r -g infracode -d /app -s /sbin/nologin infracode
-
+RUN useradd --system --create-home --home-dir /app --shell /usr/sbin/nologin infracode
 WORKDIR /app
 
-# Install dependencies
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-
-# Copy application
 COPY . .
-
-# Create data directories
-RUN mkdir -p .infracode/state .infracode/history .infracode/vault && \
-    chown -R infracode:infracode /app
+RUN mkdir -p .infracode && chown -R infracode .infracode
 
 USER infracode
-
-# Health check
-HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')" || exit 1
-
+# all addresses inside the container; docker-compose.yml opens the port to this machine only
+ENV INFRACODE_HOST=0.0.0.0 PYTHONDONTWRITEBYTECODE=1
 EXPOSE 8000
-
-CMD ["python", "-m", "uvicorn", "api.server:app", "--host", "0.0.0.0", "--port", "8000"]
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"
+CMD ["python", "-m", "api.server"]

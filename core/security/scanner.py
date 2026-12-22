@@ -1,21 +1,18 @@
-"""
-InfraCode Security Scanner
-Static analysis of IaC templates for security misconfigurations.
-"""
+"""Looks through a template for twelve mistakes that lead to incidents."""
 
-import re
-import logging
-from typing import Any
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
 
-logger = logging.getLogger("infracode.security.scanner")
+from core.security.checks import blocks_public_access, literal_secrets, open_ports, reaches, runs_as_root
+
+SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW")
+COST = {"CRITICAL": 25, "HIGH": 10, "MEDIUM": 5, "LOW": 1}
 
 
 @dataclass
 class Finding:
-    """A security finding from template scanning."""
     rule_id: str
-    severity: str  # CRITICAL, HIGH, MEDIUM, LOW, INFO
+    severity: str
     resource_id: str
     resource_type: str
     title: str
@@ -25,243 +22,155 @@ class Finding:
     framework_refs: list = field(default_factory=list)
 
     def to_dict(self) -> dict:
-        return {
-            "rule_id": self.rule_id,
-            "severity": self.severity,
-            "resource_id": self.resource_id,
-            "resource_type": self.resource_type,
-            "title": self.title,
-            "description": self.description,
-            "remediation": self.remediation,
-            "cwe": self.cwe,
-            "framework_refs": self.framework_refs,
-        }
+        return asdict(self)
 
 
-# Security rules database
-SECURITY_RULES = [
-    {
-        "id": "SEC001",
-        "title": "S3 Bucket Public Access",
-        "severity": "CRITICAL",
-        "types": ["aws_s3_bucket"],
-        "check": lambda cfg: cfg.get("acl") in ("public-read", "public-read-write"),
-        "description": "S3 bucket allows public access which may expose sensitive data",
-        "remediation": "Set acl to 'private' and enable public_access_block",
-        "cwe": "CWE-284",
-        "frameworks": ["CIS AWS 2.1.5", "NIST AC-3", "PCI DSS 7.1"],
-    },
-    {
-        "id": "SEC002",
-        "title": "Unencrypted S3 Bucket",
-        "severity": "HIGH",
-        "types": ["aws_s3_bucket"],
-        "check": lambda cfg: not cfg.get("encryption"),
-        "description": "S3 bucket does not have server-side encryption enabled",
-        "remediation": "Enable SSE-S3 or SSE-KMS encryption",
-        "cwe": "CWE-311",
-        "frameworks": ["CIS AWS 2.1.1", "NIST SC-28", "PCI DSS 3.4"],
-    },
-    {
-        "id": "SEC003",
-        "title": "Security Group Allows All Inbound",
-        "severity": "CRITICAL",
-        "types": ["aws_security_group", "azure_nsg"],
-        "check": lambda cfg: any(
-            r.get("cidr_blocks", r.get("source", "")) in ("0.0.0.0/0", "*")
-            and r.get("from_port", r.get("port", 0)) == 0
-            for r in cfg.get("ingress", cfg.get("rules", []))
-            if isinstance(r, dict)
-        ),
-        "description": "Security group allows unrestricted inbound traffic on all ports",
-        "remediation": "Restrict inbound rules to specific ports and source CIDRs",
-        "cwe": "CWE-284",
-        "frameworks": ["CIS AWS 5.2", "NIST AC-4", "PCI DSS 1.2"],
-    },
-    {
-        "id": "SEC004",
-        "title": "SSH Port Open to Internet",
-        "severity": "HIGH",
-        "types": ["aws_security_group", "azure_nsg", "gcp_firewall_rule"],
-        "check": lambda cfg: any(
-            r.get("cidr_blocks", r.get("source_ranges", [""])) in (["0.0.0.0/0"], "0.0.0.0/0")
-            and (r.get("from_port", r.get("port", 0)) <= 22 <= r.get("to_port", r.get("port", 0))
-                 or 22 in r.get("ports", []))
-            for r in cfg.get("ingress", cfg.get("rules", cfg.get("allowed", [])))
-            if isinstance(r, dict)
-        ),
-        "description": "SSH port (22) is open to the entire internet",
-        "remediation": "Restrict SSH access to specific trusted IP ranges or use a bastion host",
-        "cwe": "CWE-284",
-        "frameworks": ["CIS AWS 5.2", "NIST AC-17"],
-    },
-    {
-        "id": "SEC005",
-        "title": "RDS Not Encrypted",
-        "severity": "HIGH",
-        "types": ["aws_rds_instance", "azure_sql_database", "gcp_cloud_sql"],
-        "check": lambda cfg: not cfg.get("storage_encrypted", cfg.get("encryption", False)),
-        "description": "Database instance storage is not encrypted",
-        "remediation": "Enable storage encryption with a KMS key",
-        "cwe": "CWE-311",
-        "frameworks": ["CIS AWS 2.3.1", "NIST SC-28", "PCI DSS 3.4"],
-    },
-    {
-        "id": "SEC006",
-        "title": "RDS Publicly Accessible",
-        "severity": "CRITICAL",
-        "types": ["aws_rds_instance"],
-        "check": lambda cfg: cfg.get("publicly_accessible", False),
-        "description": "Database instance is publicly accessible from the internet",
-        "remediation": "Set publicly_accessible to false and use VPC security groups",
-        "cwe": "CWE-284",
-        "frameworks": ["CIS AWS 2.3.2", "NIST AC-3"],
-    },
-    {
-        "id": "SEC007",
-        "title": "No Multi-AZ for Database",
-        "severity": "MEDIUM",
-        "types": ["aws_rds_instance"],
-        "check": lambda cfg: not cfg.get("multi_az", False),
-        "description": "Database does not have Multi-AZ deployment for high availability",
-        "remediation": "Enable multi_az for production databases",
-        "cwe": "",
-        "frameworks": ["NIST CP-10"],
-    },
-    {
-        "id": "SEC008",
-        "title": "EKS/AKS/GKE Public API Server",
-        "severity": "HIGH",
-        "types": ["aws_eks_cluster", "azure_aks_cluster", "gcp_gke_cluster"],
-        "check": lambda cfg: cfg.get("endpoint_public_access", cfg.get("public_cluster", True)),
-        "description": "Kubernetes cluster API server is publicly accessible",
-        "remediation": "Disable public access and use VPN or private endpoints",
-        "cwe": "CWE-284",
-        "frameworks": ["CIS K8s 3.1.1", "NIST AC-3"],
-    },
-    {
-        "id": "SEC009",
-        "title": "Container Running as Root",
-        "severity": "HIGH",
-        "types": ["k8s_deployment"],
-        "check": lambda cfg: any(
-            c.get("security_context", {}).get("run_as_root", False)
-            or c.get("security_context", {}).get("run_as_user", 1) == 0
-            for c in cfg.get("containers", [])
-            if isinstance(c, dict)
-        ),
-        "description": "Container is configured to run as root user",
-        "remediation": "Set runAsNonRoot: true and specify a non-root runAsUser",
-        "cwe": "CWE-250",
-        "frameworks": ["CIS K8s 5.2.6", "NIST AC-6"],
-    },
-    {
-        "id": "SEC010",
-        "title": "Missing Network Policy",
-        "severity": "MEDIUM",
-        "types": ["k8s_namespace"],
-        "check": lambda cfg: not cfg.get("network_policies", False),
-        "description": "Namespace has no network policies — all pod-to-pod traffic is allowed",
-        "remediation": "Define NetworkPolicy resources to restrict pod communication",
-        "cwe": "CWE-284",
-        "frameworks": ["CIS K8s 5.3.2", "NIST AC-4"],
-    },
-    {
-        "id": "SEC011",
-        "title": "HTTPS Not Enforced on Storage",
-        "severity": "MEDIUM",
-        "types": ["azure_storage_account"],
-        "check": lambda cfg: not cfg.get("https_only", True),
-        "description": "Storage account does not enforce HTTPS-only access",
-        "remediation": "Set https_only to true",
-        "cwe": "CWE-319",
-        "frameworks": ["CIS Azure 3.1", "NIST SC-8"],
-    },
-    {
-        "id": "SEC012",
-        "title": "Hardcoded Credentials Detected",
-        "severity": "CRITICAL",
-        "types": ["*"],
-        "check": lambda cfg: _check_hardcoded_secrets(cfg),
-        "description": "Template contains potential hardcoded credentials or API keys",
-        "remediation": "Use vault references ${vault.secret_name} instead of hardcoded values",
-        "cwe": "CWE-798",
-        "frameworks": ["CIS General", "NIST IA-5", "PCI DSS 6.5.3"],
-    },
-]
+@dataclass(frozen=True)
+class Rule:
+    """`check` gets the resource and the whole template, and answers whether the mistake is there."""
+
+    id: str
+    title: str
+    severity: str
+    types: tuple
+    check: Callable
+    why: str
+    fix: str
+    cwe: str = ""
+    refs: tuple = ()
 
 
-def _check_hardcoded_secrets(config: dict) -> bool:
-    """Detect potential hardcoded secrets in configuration."""
-    secret_patterns = [
-        re.compile(r"AKIA[0-9A-Z]{16}"),              # AWS Access Key
-        re.compile(r"[a-zA-Z0-9/+]{40}"),              # AWS Secret Key
-        re.compile(r"-----BEGIN (RSA |EC )?PRIVATE KEY"), # Private keys
-        re.compile(r"password\s*[:=]\s*['\"][^'\"]+"),    # Passwords
-        re.compile(r"api[_-]?key\s*[:=]\s*['\"][^'\"]+"), # API keys
-        re.compile(r"secret\s*[:=]\s*['\"][^'\"]{8,}"),   # Generic secrets
-    ]
+def _without_policy(resource, template) -> bool:
+    return not any(
+        other.type == "k8s_network_policy" and other.config.get("namespace") in (resource.name, f"${{{resource.id}.name}}")
+        for other in template.resources
+    )
 
-    config_str = str(config)
-    for pattern in secret_patterns:
-        if pattern.search(config_str):
-            return True
-    return False
+
+def _public_cluster(resource, template) -> bool:
+    if resource.type == "aws_eks_cluster":
+        ranges = resource.config.get("public_access_cidrs")
+        return resource.config.get("endpoint_public_access", True) is not False and (not ranges or "0.0.0.0/0" in ranges)
+    return resource.config.get("public_cluster", True) is not False
+
+
+RULES = (
+    Rule(
+        "SEC001", "The bucket is open to the public", "CRITICAL", ("aws_s3_bucket",),
+        lambda r, t: str(r.config.get("acl", "")).startswith("public-") or not blocks_public_access(r.config) and r.config.get("acl", "private") != "private",
+        "Anyone who has the address can read the files, and with public-read-write can change them.",
+        "Set acl to private and turn on the four settings of public_access_block.",
+        "CWE-284", ("CIS AWS 2.1.4", "NIST AC-3", "PCI DSS 7.2"),
+    ),
+    Rule(
+        "SEC002", "The bucket does not say how it is encrypted", "MEDIUM", ("aws_s3_bucket",),
+        lambda r, t: not r.config.get("encryption"),
+        "S3 encrypts new objects with a key of its own. With a KMS key you decide who can decrypt them, and you can see when.",
+        "Name the algorithm, and use aws:kms for data that matters.",
+        "CWE-311", ("NIST SC-28", "PCI DSS 3.5"),
+    ),
+    Rule(
+        "SEC003", "Every port is open to the internet", "CRITICAL", ("aws_security_group", "azure_nsg", "gcp_firewall_rule"),
+        lambda r, t: any(first <= 0 and last >= 65535 or last - first >= 60000 for first, last in open_ports(r)),
+        "Whatever runs behind this rule can be reached, including what nobody meant to publish.",
+        "Name the ports that are needed, and the networks that may reach them.",
+        "CWE-284", ("CIS AWS 5.2", "NIST SC-7", "PCI DSS 1.3"),
+    ),
+    Rule(
+        "SEC004", "SSH or RDP is open to the internet", "HIGH", ("aws_security_group", "azure_nsg", "gcp_firewall_rule"),
+        lambda r, t: reaches(r, 22, 3389),
+        "Programs look for these two ports all day, and try passwords on every one they find.",
+        "Allow the addresses of your administrators only, or go through a bastion.",
+        "CWE-284", ("CIS AWS 5.2", "NIST AC-17", "PCI DSS 1.3"),
+    ),
+    Rule(
+        "SEC005", "The database is not encrypted", "HIGH", ("aws_rds_instance", "aws_rds_cluster"),
+        lambda r, t: r.config.get("storage_encrypted") is not True and not r.config.get("cluster_identifier"),
+        "Its disks, its snapshots and its copies can be read by whoever gets hold of them.",
+        "Set storage_encrypted to true. It cannot be turned on later, so the database is created again.",
+        "CWE-311", ("CIS AWS 2.3.1", "NIST SC-28", "PCI DSS 3.5"),
+    ),
+    Rule(
+        "SEC006", "The database can be reached from the internet", "CRITICAL", ("aws_rds_instance",),
+        lambda r, t: r.config.get("publicly_accessible") is True,
+        "The only thing between the data and the internet is a password.",
+        "Set publicly_accessible to false, and let the application in through its security group.",
+        "CWE-284", ("CIS AWS 2.3.3", "NIST SC-7", "PCI DSS 1.4"),
+    ),
+    Rule(
+        "SEC007", "The database stands in one zone", "MEDIUM", ("aws_rds_instance",),
+        lambda r, t: r.config.get("multi_az") is not True and not r.config.get("cluster_identifier"),
+        "When that zone fails, the database is down until it comes back.",
+        "Set multi_az to true for anything that matters.",
+        "", ("NIST CP-10",),
+    ),
+    Rule(
+        "SEC008", "The cluster is managed from the internet", "HIGH", ("aws_eks_cluster", "azure_aks_cluster", "gcp_gke_cluster"),
+        _public_cluster,
+        "Anyone can knock on the API that controls every container in the cluster.",
+        "Turn off the public endpoint, or limit it to the addresses you know.",
+        "CWE-284", ("NIST SC-7",),
+    ),
+    Rule(
+        "SEC009", "A container may run as root", "HIGH", ("k8s_deployment",),
+        lambda r, t: runs_as_root(r.config),
+        "If somebody breaks out of the container, they are root on the machine under it.",
+        "Set run_as_non_root to true, or run_as_user to a number above 0.",
+        "CWE-250", ("CIS Kubernetes 5.2", "NIST AC-6"),
+    ),
+    Rule(
+        "SEC010", "The namespace has no network policy", "MEDIUM", ("k8s_namespace",),
+        _without_policy,
+        "Every pod can talk to every other, so one that is taken over reaches them all.",
+        "Add a k8s_network_policy for this namespace that names who may come in.",
+        "CWE-284", ("CIS Kubernetes 5.3.2", "NIST SC-7"),
+    ),
+    Rule(
+        "SEC011", "The storage account accepts HTTP", "MEDIUM", ("azure_storage_account",),
+        lambda r, t: r.config.get("https_only") is False,
+        "Files and keys cross the network where they can be read.",
+        "Set https_only to true.",
+        "CWE-319", ("NIST SC-8", "PCI DSS 4.2"),
+    ),
+    Rule(
+        "SEC012", "A password or a key is written in the template", "CRITICAL", ("*",),
+        lambda r, t: bool(literal_secrets(r.config)),
+        "Everyone who can read the file has it, and so does the history of the repository.",
+        "Write a reference such as ${vault.db_password}, and change the secret that was exposed.",
+        "CWE-798", ("NIST IA-5", "PCI DSS 8.6.2"),
+    ),
+)
 
 
 class SecurityScanner:
-    """Scan IaC templates for security misconfigurations."""
-
-    def __init__(self, custom_rules: list = None):
-        self.rules = SECURITY_RULES + (custom_rules or [])
+    def __init__(self, custom_rules: tuple = ()):
+        self.rules = (*RULES, *custom_rules)
 
     def scan_template(self, template) -> list[Finding]:
-        """Scan all resources in a template."""
-        findings = []
-        for resource in template.resources:
-            resource_findings = self.scan_resource(resource)
-            findings.extend(resource_findings)
-        return findings
+        findings = [finding for resource in template.resources for finding in self.scan_resource(resource, template)]
+        return sorted(findings, key=lambda finding: SEVERITIES.index(finding.severity))
 
-    def scan_resource(self, resource) -> list[Finding]:
-        """Scan a single resource against all applicable rules."""
-        findings = []
-        for rule in self.rules:
-            applicable_types = rule.get("types", [])
-            if "*" in applicable_types or resource.type in applicable_types:
-                try:
-                    if rule["check"](resource.config):
-                        findings.append(Finding(
-                            rule_id=rule["id"],
-                            severity=rule["severity"],
-                            resource_id=resource.id,
-                            resource_type=resource.type,
-                            title=rule["title"],
-                            description=rule["description"],
-                            remediation=rule.get("remediation", ""),
-                            cwe=rule.get("cwe", ""),
-                            framework_refs=rule.get("frameworks", []),
-                        ))
-                except Exception as e:
-                    logger.debug(f"Rule {rule['id']} check failed for {resource.id}: {e}")
-        return findings
+    def scan_resource(self, resource, template=None) -> list[Finding]:
+        from core.engine import InfraTemplate
+        template = template or InfraTemplate("1.0", resource.id, resources=[resource])
+        return [
+            Finding(rule.id, rule.severity, resource.id, resource.type, rule.title, rule.why, rule.fix, rule.cwe, list(rule.refs))
+            for rule in self.rules
+            if ("*" in rule.types or resource.type in rule.types) and rule.check(resource, template)
+        ]
 
     def scan_config(self, resource_id: str, resource_type: str, config: dict) -> list[Finding]:
-        """Scan a raw config dict (without Resource object)."""
+        """One resource, given as a dictionary."""
         from core.engine import Resource
-        resource = Resource(id=resource_id, type=resource_type, provider="", name=resource_id, config=config)
-        return self.scan_resource(resource)
+        return self.scan_resource(Resource(resource_id, resource_type, "", resource_id, config))
 
-    def generate_report(self, findings: list[Finding]) -> dict:
-        """Generate a summary report from findings."""
-        severity_counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0}
-        for f in findings:
-            severity_counts[f.severity] = severity_counts.get(f.severity, 0) + 1
-
+    @staticmethod
+    def generate_report(findings: list[Finding]) -> dict:
+        counts = {level: sum(finding.severity == level for finding in findings) for level in SEVERITIES}
         return {
             "total_findings": len(findings),
-            "severity_breakdown": severity_counts,
-            "findings": [f.to_dict() for f in findings],
-            "pass": severity_counts["CRITICAL"] == 0 and severity_counts["HIGH"] == 0,
-            "score": max(0, 100 - (severity_counts["CRITICAL"] * 25 + severity_counts["HIGH"] * 10 + severity_counts["MEDIUM"] * 5 + severity_counts["LOW"] * 1)),
+            "severity_breakdown": counts,
+            "findings": [finding.to_dict() for finding in findings],
+            "pass": not counts["CRITICAL"] and not counts["HIGH"],
+            "score": max(0, 100 - sum(COST[level] * count for level, count in counts.items())),
         }

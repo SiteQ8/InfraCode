@@ -1,399 +1,297 @@
-"""
-InfraCode CLI
-Command-line interface for infrastructure management.
+"""The command line: python -m cli.main, or infracode once it is installed."""
 
-Usage:
-    python -m cli.main init <project_name>
-    python -m cli.main validate <template>
-    python -m cli.main plan --config <template>
-    python -m cli.main apply --config <template> [--auto-approve]
-    python -m cli.main destroy --config <template> [--auto-approve]
-    python -m cli.main state list
-    python -m cli.main state rollback <serial>
-    python -m cli.main history
-    python -m cli.main scan <template>
-    python -m cli.main compliance --policy <policy_file> --config <template>
-    python -m cli.main vault set <key> <value>
-    python -m cli.main vault get <key>
-    python -m cli.main version
-"""
-
-import sys
-import os
-import json
 import argparse
+import getpass
 import logging
+import os
+import sys
 from pathlib import Path
 
-# Add project root to path
+import yaml
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from core import __version__
-from core.engine import InfraEngine
-from core.state import StateManager
-from core.plan import PlanEngine
-from core.security.scanner import SecurityScanner
+from core.engine import InfraEngine, InfraTemplate
 from core.security.compliance import ComplianceEngine
+from core.security.encryption import AES256GCMEncryption
+from core.security.scanner import SEVERITIES, SecurityScanner
 from core.security.vault import SecretVault
-from core.versioning.version_control import VersionControl, GitIntegration
+from core.state import StateManager
+from core.versioning.version_control import VersionControl, start_repository
+
+RECORDED = "Nothing was created in a cloud. The result is in the state, and 'infracode state list' shows it."
 
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    datefmt="%Y-%m-%d %H:%M:%S",
-)
-logger = logging.getLogger("infracode.cli")
-
-
-BANNER = r"""
-╔══════════════════════════════════════════════════════╗
-║                                                      ║
-║     ██╗███╗   ██╗███████╗██████╗  █████╗             ║
-║     ██║████╗  ██║██╔════╝██╔══██╗██╔══██╗            ║
-║     ██║██╔██╗ ██║█████╗  ██████╔╝███████║            ║
-║     ██║██║╚██╗██║██╔══╝  ██╔══██╗██╔══██║            ║
-║     ██║██║ ╚████║██║     ██║  ██║██║  ██║            ║
-║     ╚═╝╚═╝  ╚═══╝╚═╝     ╚═╝  ╚═╝╚═╝  ╚═╝            ║
-║              ██████╗ ██████╗ ██████╗ ███████╗         ║
-║             ██╔════╝██╔═══██╗██╔══██╗██╔════╝        ║
-║             ██║     ██║   ██║██║  ██║█████╗          ║
-║             ██║     ██║   ██║██║  ██║██╔══╝          ║
-║             ╚██████╗╚██████╔╝██████╔╝███████╗        ║
-║              ╚═════╝ ╚═════╝ ╚═════╝ ╚══════╝        ║
-║                                                      ║
-║     Infrastructure as Code Platform v{version}        ║
-║     By Ali AlEnezi (@SiteQ8)                         ║
-╚══════════════════════════════════════════════════════╝
-""".format(version=__version__)
-
-
-def cmd_init(args):
-    """Initialize a new InfraCode project."""
-    project_name = args.name
-    project_dir = Path(project_name)
-
-    if project_dir.exists():
-        print(f"Error: Directory '{project_name}' already exists")
-        return 1
-
-    # Create project structure
-    dirs = [
-        project_dir,
-        project_dir / "templates",
-        project_dir / "policies",
-        project_dir / ".infracode" / "state",
-        project_dir / ".infracode" / "history",
-        project_dir / ".infracode" / "vault",
-    ]
-    for d in dirs:
-        d.mkdir(parents=True, exist_ok=True)
-
-    # Create starter template
-    starter_template = {
-        "infracode": {"version": "1.0"},
-        "name": project_name,
-        "description": f"{project_name} infrastructure",
-        "provider": "aws",
-        "variables": {
-            "environment": {"type": "string", "default": "dev", "description": "Deployment environment"},
-            "region": {"type": "string", "default": "us-east-1", "description": "AWS region"},
-        },
-        "resources": {},
-        "outputs": {},
-    }
-
-    import yaml
-    (project_dir / "infrastructure.yaml").write_text(
-        yaml.dump(starter_template, default_flow_style=False, sort_keys=False),
-        encoding="utf-8"
-    )
-
-    # Create .gitignore
-    (project_dir / ".gitignore").write_text(
-        ".infracode/state/\n.infracode/vault/\n.env\n*.pem\n*.key\n",
-        encoding="utf-8"
-    )
-
-    # Init git
-    git = GitIntegration(str(project_dir))
-    git.init_repo()
-    git.commit_changes(f"Initialize InfraCode project: {project_name}")
-
-    print(f"✓ Project '{project_name}' initialized successfully")
-    print(f"  → Edit {project_name}/infrastructure.yaml to define your infrastructure")
-    print(f"  → Run: cd {project_name} && python -m cli.main plan --config infrastructure.yaml")
-    return 0
-
-
-def cmd_validate(args):
-    """Validate a template."""
-    engine = InfraEngine()
-    template = engine.load_template(args.template)
-    errors = engine.validate_template(template)
-
-    for item in errors:
-        level = item["level"].upper()
-        icon = "✓" if level == "INFO" else "✗" if level == "ERROR" else "⚠"
-        print(f"  {icon} [{level}] {item['message']}")
-
-    has_errors = any(e["level"] == "error" for e in errors)
-    return 1 if has_errors else 0
-
-
-def cmd_plan(args):
-    """Generate and display an execution plan."""
-    state = StateManager()
-    engine = InfraEngine(state_manager=state)
-
-    variables = {}
-    if args.var:
-        for v in args.var:
-            key, val = v.split("=", 1)
-            variables[key] = val
-
-    template = engine.load_template(args.config, variables)
-    plan_data = engine.plan(template)
-
-    plan_engine = PlanEngine()
-    plan = plan_engine.generate_plan(template.resources, state.get_resources(), template.name)
-
-    print(plan.format_text())
-    return 0
-
-
-def cmd_apply(args):
-    """Apply infrastructure changes."""
-    state = StateManager()
-    engine = InfraEngine(state_manager=state)
-    vc = VersionControl()
-
-    variables = {}
-    if args.var:
-        for v in args.var:
-            key, val = v.split("=", 1)
-            variables[key] = val
-
-    template = engine.load_template(args.config, variables)
-    plan_data = engine.plan(template)
-
-    # Show plan summary
-    summary = plan_data["summary"]
-    print(f"\nPlan: {summary['create']} to create, {summary['update']} to update, {summary['delete']} to delete")
-
-    if not args.auto_approve:
-        response = input("\nDo you want to apply these changes? (yes/no): ")
-        if response.lower() != "yes":
-            print("Apply cancelled.")
-            return 0
-
-    # Record change
-    change = vc.record_change(
-        action="apply",
-        template=args.config,
-        author=os.environ.get("USER", "cli"),
-        resources=[a["resource_id"] for a in plan_data["actions"]],
-        plan_summary=plan_data["summary"],
-    )
-
-    # Apply
-    lock = state.acquire_lock(owner="cli", operation="apply")
+def user() -> str:
     try:
-        results = engine.apply(plan_data, auto_approve=True)
-        vc.update_status(change.change_id, results["status"])
-        print(f"\n✓ Apply complete: {results['status']}")
-        if results.get("errors"):
-            for err in results["errors"]:
-                print(f"  ✗ {err['resource_id']}: {err['error']}")
+        return getpass.getuser()
+    except (KeyError, OSError):
+        return "cli"
+
+
+def values_of(args) -> dict:
+    pairs = [item.partition("=") for item in args.var or []]
+    wrong = [name for name, equals, _ in pairs if not equals]
+    if wrong:
+        raise ValueError(f"write --var {wrong[0]}=value")
+    return {name: value for name, _, value in pairs}
+
+
+def confirmed(question: str, args) -> bool:
+    return args.auto_approve or input(f"\n{question} Type yes: ").strip().lower() == "yes"
+
+
+def cmd_init(args) -> int:
+    folder = Path(args.name)
+    if folder.exists():
+        raise ValueError(f"{args.name} exists already")
+    folder.mkdir(parents=True)
+    starter = {
+        "infracode": {"version": "1.0"},
+        "name": folder.name,
+        "description": "",
+        "provider": "aws",
+        "variables": {"environment": {"type": "string", "default": "dev"}},
+        "resources": {"main-vpc": {"type": "aws_vpc", "cidr_block": "10.0.0.0/16", "tags": {"Environment": "${var.environment}"}}},
+    }
+    (folder / "infrastructure.yaml").write_text(yaml.safe_dump(starter, sort_keys=False), encoding="utf-8")
+    (folder / ".gitignore").write_text(".infracode/\n.env\n", encoding="utf-8")
+    start_repository(args.name, "Start the project")
+    print(f"{args.name}/infrastructure.yaml is ready to edit. Then, in that folder:\n\n  infracode plan --config infrastructure.yaml")
+    return 0
+
+
+def cmd_validate(args) -> int:
+    engine = InfraEngine()
+    template = engine.load_template(args.template, partial=True)
+    issues = engine.validate_template(template)
+    for issue in issues:
+        print(f"{issue['level']:<8} {issue['resource'] or template.name}: {issue['message']}")
+    if not issues:
+        print(f"{template.name}: {len(template.resources)} resources, well formed. 'scan' and 'compliance' look at its security.")
+    return int(any(issue["level"] == "error" for issue in issues))
+
+
+def checked_plan(engine: InfraEngine, args) -> dict:
+    template = engine.load_template(args.config, values_of(args))
+    errors = [issue for issue in engine.validate_template(template) if issue["level"] == "error"]
+    if errors:
+        raise ValueError("the template has mistakes:\n" + "\n".join(f"  {e['resource'] or template.name}: {e['message']}" for e in errors))
+    return engine.plan(template)
+
+
+def cmd_plan(args) -> int:
+    print(checked_plan(InfraEngine(StateManager()), args)["plan"].format_text())
+    return 0
+
+
+def carry_out(engine: InfraEngine, state: StateManager, plan: dict, action: str, template: str) -> int:
+    history = VersionControl()
+    lock = state.acquire_lock(user(), action)
+    try:
+        touched = [item["resource_id"] for item in plan["actions"] if item["action"] != "no-op"]
+        change = history.record_change(action, template, user(), touched, plan["summary"])
+        result = engine.apply(plan, auto_approve=True)
+        history.update_status(change.change_id, result["status"])
     finally:
         state.release_lock(lock.lock_id)
-
-    return 0 if results["status"] == "success" else 1
-
-
-def cmd_scan(args):
-    """Security scan a template."""
-    engine = InfraEngine()
-    template = engine.load_template(args.template)
-
-    scanner = SecurityScanner()
-    findings = scanner.scan_template(template)
-    report = scanner.generate_report(findings)
-
-    print(f"\n{'='*60}")
-    print(f"  Security Scan Report — {template.name}")
-    print(f"{'='*60}")
-    print(f"  Score: {report['score']}/100")
-    print(f"  Total Findings: {report['total_findings']}")
-    print(f"  CRITICAL: {report['severity_breakdown']['CRITICAL']}")
-    print(f"  HIGH:     {report['severity_breakdown']['HIGH']}")
-    print(f"  MEDIUM:   {report['severity_breakdown']['MEDIUM']}")
-    print(f"  LOW:      {report['severity_breakdown']['LOW']}")
-
-    if findings:
-        print(f"\nFindings:")
-        for f in findings:
-            icon = "🔴" if f.severity == "CRITICAL" else "🟠" if f.severity == "HIGH" else "🟡"
-            print(f"  {icon} [{f.severity}] {f.rule_id}: {f.title}")
-            print(f"      Resource: {f.resource_id} ({f.resource_type})")
-            print(f"      Fix: {f.remediation}")
-
-    return 0 if report["pass"] else 1
+    for error in result["errors"]:
+        print(f"{error['resource_id']}: {error['error']}", file=sys.stderr)
+    print(f"\n{len(result['resources'])} recorded, {len(result['errors'])} failed. {RECORDED}")
+    return int(result["status"] != "success")
 
 
-def cmd_compliance(args):
-    """Run compliance assessment."""
-    engine = InfraEngine()
-    template = engine.load_template(args.config)
-
-    compliance = ComplianceEngine()
-    if args.policy:
-        compliance.load_custom_policy(args.policy)
-
-    frameworks = args.frameworks.split(",") if args.frameworks else None
-    reports = compliance.assess(template, frameworks)
-
-    for report in reports:
-        print(f"\n{'='*60}")
-        print(f"  Compliance: {report.framework}")
-        print(f"  Score: {report.score:.1f}%")
-        print(f"  Passing: {report.passing}/{report.total_controls}")
-        print(f"  Failing: {report.failing}")
-        print(f"{'='*60}")
-        for v in report.violations:
-            print(f"  ✗ [{v.severity}] {v.policy_id}: {v.control}")
-            print(f"      Resource: {v.resource_id}")
-            print(f"      Fix: {v.remediation}")
-
-    return 0
-
-
-def cmd_state(args):
-    """State management commands."""
+def cmd_apply(args) -> int:
     state = StateManager()
+    engine = InfraEngine(state)
+    plan = checked_plan(engine, args)
+    print(plan["plan"].format_text())
+    if len(plan["actions"]) == plan["summary"]["noop"]:
+        return 0
+    if not confirmed("Record this?", args):
+        print("Nothing was changed.")
+        return 0
+    return carry_out(engine, state, plan, "apply", args.config)
 
-    if args.state_cmd == "list":
-        resources = state.get_resources()
-        print(f"\nState: {len(resources)} resources")
-        for rid, data in resources.items():
-            print(f"  • {rid} ({data.get('type', 'unknown')}) — {data.get('status', 'unknown')}")
 
-    elif args.state_cmd == "versions":
-        versions = state.list_versions()
-        for v in versions:
-            print(f"  v{v['serial']:04d}  {v['timestamp'][:19]}  ({v['resource_count']} resources)")
+def cmd_destroy(args) -> int:
+    state = StateManager()
+    engine = InfraEngine(state)
+    plan = engine.plan(InfraTemplate("1.0", "everything in the state"))
+    print(plan["plan"].format_text())
+    if not plan["actions"]:
+        return 0
+    if not confirmed("Take all of it out of the state?", args):
+        print("Nothing was changed.")
+        return 0
+    return carry_out(engine, state, plan, "destroy", "")
 
+
+def cmd_scan(args) -> int:
+    template = InfraEngine().load_template(args.template, partial=True)
+    findings = SecurityScanner().scan_template(template)
+    report = SecurityScanner.generate_report(findings)
+    counts = ", ".join(f"{report['severity_breakdown'][level]} {level.lower()}" for level in SEVERITIES if report["severity_breakdown"][level])
+    print(f"{template.name}: {report['score']} of 100. {counts or 'Nothing found'}")
+    for finding in findings:
+        print(f"\n{finding.severity.title()}: {finding.title}  ({finding.rule_id}, {finding.resource_id})")
+        print(f"  {finding.description}\n  {finding.remediation}\n  {', '.join(finding.framework_refs)}")
+    return int(not report["pass"])
+
+
+def cmd_compliance(args) -> int:
+    template = InfraEngine().load_template(args.config, partial=True)
+    engine = ComplianceEngine()
+    own = [engine.load_custom_policy(args.policy)] if args.policy else []
+    chosen = args.frameworks.split(",") if args.frameworks else own or None
+    reports = engine.assess(template, chosen)
+    for report in reports:
+        if report.score is None:
+            print(f"{report.name}: none of its {report.total_controls} rules apply to this template")
+            continue
+        print(f"{report.name}: {report.passing} met, {report.not_applicable} do not apply, {report.failing} not met{':' if report.failing else ''}")
+        for v in report.violations:
+            print(f"  {v.severity.title()}: {v.control}  ({v.policy_id}, {v.resource_id})\n    {v.remediation}")
+    return int(any(report.failing for report in reports))
+
+
+def cmd_state(args) -> int:
+    state = StateManager()
+    if args.state_cmd == "versions":
+        for version in state.list_versions():
+            print(f"{version['serial']:>4}  {version['timestamp'][:16].replace('T', ' ')}  {version['resource_count']} resources")
     elif args.state_cmd == "rollback":
-        serial = int(args.serial)
-        result = state.rollback(serial)
-        print(f"✓ Rolled back to version {serial} (new serial: {result['new_serial']})")
-
+        lock = state.acquire_lock(user(), "rollback")
+        try:
+            result = state.rollback(args.serial)
+            history = VersionControl()
+            history.update_status(history.record_change("rollback", f"to version {args.serial}", user()).change_id, "success")
+        finally:
+            state.release_lock(lock.lock_id)
+        print(f"The state is as it was in version {args.serial}, saved as version {result['new_serial']}. This changes the record only.")
     elif args.state_cmd == "export":
-        state.export_state(args.output or "state-export.json")
-        print(f"✓ State exported")
-
+        state.export_state(args.output)
+        print(f"{args.output} holds the state without encryption. Delete it when you are done.")
     elif args.state_cmd == "unlock":
-        state.force_unlock()
-        print("✓ State lock removed")
-
+        print("The lock is gone." if state.force_unlock() else "There was no lock.")
+    else:
+        resources = state.get_resources()
+        width = max(map(len, resources), default=0)
+        for name, data in resources.items():
+            print(f"{name:<{width}}  {data.get('type')}, {data.get('status')}")
+        print(f"\n{len(resources)} resources in version {state.serial}. The file is {'encrypted' if state.encrypted else 'not encrypted: set INFRACODE_ENCRYPTION_KEY'}.")
     return 0
 
 
-def cmd_history(args):
-    """Show change history."""
-    vc = VersionControl()
-    history = vc.get_history(limit=args.limit)
-
-    print(f"\nChange History ({len(history)} entries):")
-    for entry in history:
-        status_icon = "✓" if entry["status"] == "success" else "✗" if entry["status"] == "failed" else "⟳"
-        print(f"  {status_icon} {entry['change_id'][:12]}  {entry['timestamp'][:19]}  {entry['action']:<10}  {entry['template']}")
-
+def cmd_history(args) -> int:
+    for item in VersionControl().get_history(args.limit):
+        print(f"{item['timestamp'][:16].replace('T', ' ')}  {item['action']:<9} {item['status']:<16} {item['author']}  {item['template']}")
     return 0
 
 
-def cmd_version(args):
-    """Show version info."""
-    print(BANNER)
+def cmd_vault(args) -> int:
+    vault = SecretVault()
+    if args.vault_cmd == "set":
+        # asked for, so it stays out of the history of the shell
+        value = getpass.getpass(f"Value of {args.key}: ") if sys.stdin.isatty() else sys.stdin.readline().rstrip("\n")
+        if not value:
+            raise ValueError("the value is empty")
+        vault.set_secret(args.key, value, user())
+        print(f"{args.key} is in the vault. Refer to it as ${{vault.{args.key}}}")
+    elif args.vault_cmd == "get":
+        value = vault.get_secret(args.key, user())
+        if value is None:
+            raise ValueError(f"the vault has no {args.key}")
+        print(value)
+    elif args.vault_cmd == "delete":
+        if not vault.delete_secret(args.key, user()):
+            raise ValueError(f"the vault has no {args.key}")
+        print(f"{args.key} is gone from the vault.")
+    else:
+        for item in vault.list_secrets():
+            print(f"{item['key']}  version {item['version']}, {item['created_at'][:10]}")
     return 0
 
 
-def main():
-    parser = argparse.ArgumentParser(description="InfraCode — Infrastructure as Code Platform")
-    subparsers = parser.add_subparsers(dest="command")
+def cmd_key(args) -> int:
+    print(AES256GCMEncryption.generate_key())
+    return 0
 
-    # init
-    p_init = subparsers.add_parser("init", help="Initialize new project")
-    p_init.add_argument("name", help="Project name")
 
-    # validate
-    p_validate = subparsers.add_parser("validate", help="Validate template")
-    p_validate.add_argument("template", help="Template file path")
+def cmd_serve(args) -> int:
+    from api.server import run_server
+    return run_server(args.port)
 
-    # plan
-    p_plan = subparsers.add_parser("plan", help="Generate execution plan")
-    p_plan.add_argument("--config", "-c", required=True, help="Template file")
-    p_plan.add_argument("--var", action="append", help="Variable (key=value)")
 
-    # apply
-    p_apply = subparsers.add_parser("apply", help="Apply changes")
-    p_apply.add_argument("--config", "-c", required=True, help="Template file")
-    p_apply.add_argument("--auto-approve", action="store_true", help="Skip approval prompt")
-    p_apply.add_argument("--var", action="append", help="Variable (key=value)")
+def cmd_version(args) -> int:
+    print(f"InfraCode {__version__}")
+    return 0
 
-    # scan
-    p_scan = subparsers.add_parser("scan", help="Security scan template")
-    p_scan.add_argument("template", help="Template file")
 
-    # compliance
-    p_compliance = subparsers.add_parser("compliance", help="Compliance assessment")
-    p_compliance.add_argument("--config", "-c", required=True, help="Template file")
-    p_compliance.add_argument("--policy", "-p", help="Custom policy file")
-    p_compliance.add_argument("--frameworks", "-f", help="Comma-separated frameworks")
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="infracode", description="Check, plan and scan a description of infrastructure. Nothing is created in a cloud.")
+    commands = parser.add_subparsers(dest="command", metavar="command")
 
-    # state
-    p_state = subparsers.add_parser("state", help="State management")
-    state_sub = p_state.add_subparsers(dest="state_cmd")
-    state_sub.add_parser("list", help="List resources in state")
-    state_sub.add_parser("versions", help="List state versions")
-    p_rb = state_sub.add_parser("rollback", help="Rollback to version")
-    p_rb.add_argument("serial", help="Version serial number")
-    p_exp = state_sub.add_parser("export", help="Export state")
-    p_exp.add_argument("--output", "-o", help="Output file")
-    state_sub.add_parser("unlock", help="Force-unlock state")
+    def add(name, run, text):
+        command = commands.add_parser(name, help=text, description=text)
+        command.set_defaults(run=run)
+        return command
 
-    # history
-    p_history = subparsers.add_parser("history", help="Show change history")
-    p_history.add_argument("--limit", "-n", type=int, default=20, help="Max entries")
+    def with_template(command):
+        command.add_argument("--config", "-c", required=True, metavar="FILE", help="the template")
+        return command
 
-    # version
-    subparsers.add_parser("version", help="Show version")
+    def with_answers(command, variables=True):
+        if variables:
+            command.add_argument("--var", action="append", metavar="NAME=VALUE", help="the value of a variable")
+        return command
 
+    add("init", cmd_init, "start a project in a new folder").add_argument("name")
+    add("validate", cmd_validate, "look for mistakes in a template").add_argument("template")
+    with_answers(with_template(add("plan", cmd_plan, "show what would change in the state")))
+    apply = with_answers(with_template(add("apply", cmd_apply, "record the change in the state")))
+    destroy = add("destroy", cmd_destroy, "take everything out of the state")
+    for command in (apply, destroy):
+        command.add_argument("--auto-approve", action="store_true", help="do not ask first")
+    add("scan", cmd_scan, "look for security mistakes; ends with 1 when one is high or critical").add_argument("template")
+    compliance = with_template(add("compliance", cmd_compliance, "compare a template with rules; ends with 1 when one is not met"))
+    compliance.add_argument("--policy", "-p", metavar="FILE", help="rules of your own, used instead of the built in ones")
+    compliance.add_argument("--frameworks", "-f", metavar="LIST", help="some of cis_aws, nist_800_53, pci_dss_v4, with commas")
+
+    state = add("state", cmd_state, "read the state or go back to an earlier one").add_subparsers(dest="state_cmd", metavar="action")
+    state.add_parser("list", help="the resources")
+    state.add_parser("versions", help="the earlier versions")
+    state.add_parser("rollback", help="go back to a version").add_argument("serial", type=int)
+    state.add_parser("export", help="write a plain copy").add_argument("--output", "-o", default="state-export.json")
+    state.add_parser("unlock", help="remove a lock that was left behind")
+    add("history", cmd_history, "who applied what, and when").add_argument("--limit", "-n", type=int, default=20)
+    vault = add("vault", cmd_vault, "keep secrets out of the template").add_subparsers(dest="vault_cmd", metavar="action")
+    vault.add_parser("list", help="the names")
+    for name, text in (("set", "ask for a value and keep it"), ("get", "print a value"), ("delete", "forget a value")):
+        vault.add_parser(name, help=text).add_argument("key")
+    add("key", cmd_key, "print a new encryption key")
+    add("serve", cmd_serve, "open the web page on this machine").add_argument("--port", type=int, default=int(os.environ.get("INFRACODE_PORT", "8000")))
+    add("version", cmd_version, "print the version")
+    return parser
+
+
+def main() -> int:
+    logging.basicConfig(level=os.environ.get("INFRACODE_LOG_LEVEL", "WARNING").upper(), format="%(name)s: %(message)s")
+    parser = build_parser()
     args = parser.parse_args()
-
     if not args.command:
-        cmd_version(args)
         parser.print_help()
         return 0
-
-    commands = {
-        "init": cmd_init,
-        "validate": cmd_validate,
-        "plan": cmd_plan,
-        "apply": cmd_apply,
-        "scan": cmd_scan,
-        "compliance": cmd_compliance,
-        "state": cmd_state,
-        "history": cmd_history,
-        "version": cmd_version,
-    }
-
-    handler = commands.get(args.command)
-    if handler:
-        return handler(args)
-    else:
-        parser.print_help()
-        return 1
+    try:
+        return args.run(args)
+    except BrokenPipeError:  # the reader, such as head, had enough
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 0
+    except (ValueError, OSError, RuntimeError) as error:
+        hint = ", for example --var name=value" if str(error).startswith("a value is needed") else ""
+        print(f"infracode: {error}{hint}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

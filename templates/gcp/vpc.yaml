@@ -2,7 +2,7 @@ infracode:
   version: "1.0"
 
 name: gcp-vpc-production
-description: Production GCP VPC with subnets and firewall
+description: A network with two subnets that lets in HTTPS and nothing else
 provider: gcp
 
 variables:

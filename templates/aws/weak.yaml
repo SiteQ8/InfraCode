@@ -1,0 +1,42 @@
+# Wrong on purpose, to see what the scan and the compliance check find.
+# Do not build it.
+infracode:
+  version: "1.0"
+
+name: aws-weak-example
+description: A small online shop with the mistakes that lead to incidents
+provider: aws
+
+resources:
+  shop-vpc:
+    type: aws_vpc
+    cidr_block: "10.20.0.0/16"
+
+  servers:
+    type: aws_security_group
+    description: Web servers
+    vpc_id: "${shop-vpc.vpc_id}"
+    ingress:
+      - from_port: 443
+        to_port: 443
+        protocol: tcp
+        cidr_blocks: ["0.0.0.0/0"]
+      - from_port: 22
+        to_port: 22
+        protocol: tcp
+        cidr_blocks: ["0.0.0.0/0"]
+
+  orders:
+    type: aws_rds_instance
+    engine: postgres
+    instance_class: db.t3.medium
+    allocated_storage: 50
+    publicly_accessible: true
+    master_username: shop
+    master_password: "Summer-2026!"
+    vpc_security_group_ids: ["${servers.sg_id}"]
+
+  invoices:
+    type: aws_s3_bucket
+    bucket: example-shop-invoices
+    acl: public-read

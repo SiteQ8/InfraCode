@@ -2,7 +2,7 @@ infracode:
   version: "1.0"
 
 name: aws-s3-secure
-description: Security-hardened S3 bucket with encryption and logging
+description: A private bucket with encryption, versions, an access log and an archive rule
 provider: aws
 
 variables:

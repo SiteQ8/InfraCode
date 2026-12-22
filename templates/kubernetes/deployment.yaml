@@ -2,7 +2,7 @@ infracode:
   version: "1.0"
 
 name: k8s-microservice
-description: Production Kubernetes microservice deployment
+description: One service with its namespace, ingress, network policy and account
 provider: kubernetes
 
 variables:
@@ -76,7 +76,7 @@ resources:
     type: k8s_service
     name: "${var.app_name}-svc"
     namespace: "${var.namespace}"
-    type: ClusterIP
+    service_type: ClusterIP
     ports:
       - port: 80
         target_port: "${var.port}"

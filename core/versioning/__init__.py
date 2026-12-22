@@ -1,1 +1,1 @@
-"""InfraCode Versioning: Version control and history tracking."""
+"""The history of what was applied."""

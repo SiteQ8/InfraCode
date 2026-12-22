@@ -1,0 +1,9 @@
+.git
+.github
+.infracode
+.env
+.venv
+venv
+tests
+about
+__pycache__

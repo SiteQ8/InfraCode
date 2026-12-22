@@ -1,43 +1,19 @@
-# Security Policy
+# Security
 
-## Supported Versions
+## Report a vulnerability
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 1.0.x   | ✅ Active support  |
+Write to **Site@hotmail.com** with the subject `[SECURITY] InfraCode`, and please do not open an issue for it. Include the command or the file, the steps to see it, and what an attacker could gain. You will get a reply, and you will be credited unless you prefer not to be.
 
-## Security Features
+The latest version on the main branch is the one that gets fixes.
 
-InfraCode implements defense-in-depth security:
+## How it protects what you give it
 
-- **Encryption at Rest**: AES-256-GCM for all state files and secrets
-- **Encryption in Transit**: TLS 1.3 for API communications
-- **Secret Management**: Integrated vault with support for HashiCorp Vault, AWS Secrets Manager, Azure Key Vault
-- **RBAC**: Role-based access control with least-privilege defaults
-- **Audit Logging**: Immutable JSON audit trail for all operations
-- **Input Validation**: Strict schema validation on all templates and API inputs
-- **Dependency Scanning**: Automated CVE scanning in CI pipeline
-- **State File Protection**: Encrypted, locked, and integrity-verified state files
-- **Compliance Engine**: CIS, NIST, PCI DSS policy enforcement
+- The state and the vault are encrypted with AES-256-GCM once `INFRACODE_ENCRYPTION_KEY` is set. Without a key the state is plain JSON, and the vault does not open.
+- The files in `.infracode` can be read by your user only.
+- A value from the vault, or of a variable marked sensitive, does not reach the plan or the state.
+- The web page listens on `127.0.0.1` and refuses requests that use another name for it. It has no sign in, so do not open it to a network.
+- The scan reports passwords and keys that are written in a template.
 
-## Reporting a Vulnerability
+## What it does not do
 
-If you discover a security vulnerability, please report it responsibly:
-
-1. **Email**: Site@hotmail.com
-2. **Subject**: `[SECURITY] InfraCode Vulnerability Report`
-3. **Include**: Description, reproduction steps, impact assessment
-4. **Do NOT** open a public GitHub issue for security vulnerabilities
-
-We will respond within 48 hours and provide a fix timeline within 7 days.
-
-## Security Hardening Checklist
-
-- [ ] Change default `INFRACODE_SECRET_KEY` in `.env`
-- [ ] Enable encryption for state backend
-- [ ] Configure RBAC with least-privilege roles
-- [ ] Enable audit logging
-- [ ] Use remote state backend with access controls
-- [ ] Rotate encryption keys periodically
-- [ ] Enable TLS for API server in production
-- [ ] Review compliance policies for your environment
+It has no accounts, no roles and no central log. The history says who applied what on this machine, and somebody who can write to the folder can change it.

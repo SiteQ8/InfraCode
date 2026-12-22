@@ -1,1 +1,1 @@
-"""InfraCode Security Module: Encryption, Vault, Scanner, Compliance."""
+"""The scan, the compliance rules, the encryption and the vault."""
