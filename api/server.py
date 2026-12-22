@@ -1,6 +1,6 @@
 """The same work as the command line, over HTTP, and the web page that uses it.
 
-There is no sign in, so it listens on this machine only. Put it behind something that knows who is asking
+There is no sign-in, so it listens on this machine only. Put it behind something that knows who is asking
 before you let anybody else reach it.
 """
 

@@ -97,6 +97,14 @@ def _strict_mapping(loader, node, deep=False):
 StrictLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _strict_mapping)
 
 
+def _place(error: Exception) -> str:
+    """Where a text stops being YAML or JSON, and why, in one line."""
+    if isinstance(error, json.JSONDecodeError):
+        return f" at line {error.lineno}, column {error.colno}: {error.msg}"
+    mark = getattr(error, "problem_mark", None)
+    return f" at line {mark.line + 1}, column {mark.column + 1}: {error.problem}" if mark else f": {error}"
+
+
 class TemplateParser:
     """Turns YAML or JSON into an InfraTemplate, and puts the values of the variables in it."""
 
@@ -112,7 +120,7 @@ class TemplateParser:
         try:
             data = json.loads(content) if fmt == "json" else yaml.load(content, Loader=StrictLoader)
         except (yaml.YAMLError, json.JSONDecodeError) as error:
-            raise ValueError(f"the template cannot be read: {error}") from error
+            raise ValueError(f"the template cannot be read{_place(error)}") from error
         if not isinstance(data, dict):
             raise ValueError("a template starts with fields such as name: and resources:")  # noqa: TRY004
         template = InfraTemplate(

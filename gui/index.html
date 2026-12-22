@@ -75,7 +75,16 @@ dialog { width: min(480px, 100% - 32px); padding: 28px; border: 0; border-radius
 dialog::backdrop { background: var(--veil); }
 dialog p { margin-top: 8px; color: var(--soft); }
 dialog .act { margin-top: 24px; }
-@media (max-width: 1000px) { .desk, .pair { grid-template-columns: minmax(0, 1fr); } .truth { margin: 0; padding-bottom: 14px; } textarea { height: 420px; } }
+@media (max-width: 1000px) { .desk, .pair { grid-template-columns: minmax(0, 1fr); } .truth { margin: 0; padding-block: 12px 14px; text-wrap: balance; } textarea { height: 420px; } }
+@media (max-width: 640px) {
+  #view-history thead { display: none; }
+  #view-history tr { display: block; padding-block: 14px; border-bottom: 1px solid var(--line); }
+  #view-history table { border-top: 1px solid var(--edge); }
+  #view-history td { display: block; padding: 0; border: 0; text-align: left; }
+  #view-history td:first-child { color: var(--soft); font-size: .875rem; }
+  #view-history td:nth-child(2) { font-weight: 600; }
+  #view-history td[data-l]::before { content: attr(data-l) ': '; color: var(--soft); }
+}
 </style>
 </head>
 <body>
@@ -126,6 +135,7 @@ dialog .act { margin-top: 24px; }
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const count = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
   const day = (t) => esc(String(t).slice(0, 16).replace('T', ' '));
   let templates = [], values = {}, last = 'scan', timer = 0;
 
@@ -138,7 +148,7 @@ dialog .act { margin-top: 24px; }
   const request = (more) => ({ content: $('text').value, variables: values, ...more });
 
   /* ---------- what each button shows ---------- */
-  const item = (level, title, lines, side = '') => `<article class="item"><h3>${esc(title)}</h3><span class="level ${level}">${level[0].toUpperCase() + level.slice(1)}${side ? `<small>${esc(side)}</small>` : ''}</span>${lines.filter(Boolean).map((l) => `<p>${esc(l)}</p>`).join('')}</article>`;
+  const item = (level, title, lines, side = '') => `<article class="item"><h3>${esc(title)}</h3><span class="level ${level}">${level[0].toUpperCase() + level.slice(1)}${side ? `<small>${esc(side)}</small>` : ''}</span>${lines.filter(Boolean).map((l) => `<p>${esc(cap(l))}</p>`).join('')}</article>`;
   const SHOW = {
     async scan() {
       const r = await call('scan', request()), n = r.severity_breakdown, parts = Object.entries(n).filter(([, c]) => c).map(([k, c]) => `${c} ${k.toLowerCase()}`);
@@ -147,7 +157,7 @@ dialog .act { margin-top: 24px; }
     },
     async compliance() {
       const { reports } = await call('compliance', request());
-      return '<h2>Compliance</h2><p>The rules a template can answer. They are a small part of each framework.</p>' + reports.map((r) => `<section class="fw"><h3>${esc(r.name)}</h3><p>${r.score === null ? `None of its ${r.total_controls} rules apply to this template` : `${r.passing} met, ${r.not_applicable} do not apply, ${r.failing} not met${r.failing ? ':' : ''}`}</p>${r.violations.length ? `<div class="list">${r.violations.map((v) => item(v.severity.toLowerCase(), v.control, ['', v.remediation], `${v.policy_id}, ${v.resource_id}`)).join('')}</div>` : ''}</section>`).join('');
+      return '<h2>Compliance</h2><p>The rules a template can answer. They are a small part of each framework.</p>' + reports.map((r) => `<section class="fw"><h3>${esc(r.name)}</h3><p>${r.score === null ? `None of its ${r.total_controls} rules apply to this template` : `${r.passing} met, ${r.not_applicable} ${r.not_applicable === 1 ? 'does' : 'do'} not apply, ${r.failing} not met${r.failing ? ':' : ''}`}</p>${r.violations.length ? `<div class="list">${r.violations.map((v) => item(v.severity.toLowerCase(), v.control, ['', v.remediation], `${v.policy_id}, ${v.resource_id}`)).join('')}</div>` : ''}</section>`).join('');
     },
     async validate() {
       const r = await call('validate', request());
@@ -167,11 +177,11 @@ dialog .act { margin-top: 24px; }
       await new Promise((done) => $('ask').addEventListener('close', done, { once: true }));
       if ($('ask').returnValue !== 'yes') return null;
       const { results } = await call('apply', request({ auto_approve: true }));
-      return `<h2>${count(results.resources.length, 'resource')} recorded</h2><p>Nothing was created in a cloud. The State view shows the record.</p>` + (results.errors.length ? `<div class="list">${results.errors.map((e) => item('error', e.resource_id, [e.error])).join('')}</div>` : '');
+      return `<h2>${count(results.resources.length, 'change')} recorded</h2><p>Nothing was created in a cloud. The State view shows the record.</p>` + (results.errors.length ? `<div class="list">${results.errors.map((e) => item('error', e.resource_id, [e.error])).join('')}</div>` : '');
     },
   };
   async function run(what) {
-    try { const html = await SHOW[what](); if (html !== null) $('out').innerHTML = html; } catch (e) { $('out').innerHTML = `<h2>That did not work</h2><p>${esc(e.message)}</p>`; }
+    try { const html = await SHOW[what](); if (html !== null) $('out').innerHTML = html; } catch (e) { $('out').innerHTML = `<h2>That did not work</h2>${e.message.split('; ').map((m) => `<p>${esc(/^\S+: /.test(m) ? m : cap(m))}</p>`).join('')}`; }
     if (what !== 'apply') last = what;
   }
 
@@ -199,12 +209,12 @@ dialog .act { margin-top: 24px; }
     async state() {
       const [s, v] = await Promise.all([call('state'), call('state/versions')]), rows = Object.entries(s.resources);
       $('state-note').textContent = rows.length ? `${count(rows.length, 'resource')} in version ${s.serial}. The file is ${s.encrypted ? 'encrypted.' : 'not encrypted: set INFRACODE_ENCRYPTION_KEY to change that.'}` : 'The state is empty. Apply a template to see it here.';
-      $('resources').innerHTML = rows.map(([id, r]) => `<tr><td>${esc(id)}</td><td>${esc(r.type)}</td><td>${day(r.last_modified)}</td></tr>`).join('');
+      $('resources').innerHTML = rows.map(([id, r]) => `<tr><td>${esc(id)}</td><td>${esc(r.type).replace(/_/g, '_<wbr>')}</td><td>${day(r.last_modified)}</td></tr>`).join('');
       $('versions').innerHTML = v.versions.map((x) => `<tr><td>${x.serial}</td><td>${x.resource_count}</td><td>${x.serial === s.serial ? 'Current' : `<button type="button" class="btn" data-back="${x.serial}">Go back to it</button>`}</td></tr>`).join('');
     },
     async history() {
       const { history } = await call('history');
-      $('history').innerHTML = history.map((h) => `<tr><td>${day(h.timestamp)}</td><td>${esc(h.action)}, ${count(h.resources_affected.length, 'resource')}</td><td>${esc(h.template)}</td><td>${esc(h.author)}</td><td class="${h.status === 'success' ? 'good' : 'error'}">${esc(h.status.replace('_', ' '))}</td></tr>`).join('') || '<tr><td colspan="5">Nothing was applied yet</td></tr>';
+      $('history').innerHTML = history.map((h) => `<tr><td>${day(h.timestamp)}</td><td>${esc(cap(h.action))}, ${count(h.resources_affected.length, 'resource')}</td><td data-l="Template">${esc(h.template)}</td><td data-l="By">${esc(h.author)}</td><td class="${h.status === 'success' ? 'good' : 'error'}">${esc(cap(h.status.replace('_', ' ')))}</td></tr>`).join('') || '<tr><td colspan="5">Nothing was applied yet</td></tr>';
     },
   };
   async function view(name) {
@@ -220,7 +230,7 @@ dialog .act { margin-top: 24px; }
       templates = (await call('templates')).templates;
       $('pick').innerHTML = templates.map((t) => `<option value="${esc(t.file)}">${esc(t.file)}: ${esc(t.description)}</option>`).join('');
       const first = templates.find((t) => t.file === 'aws/weak.yaml') || templates[0]; $('pick').value = first.file; await choose(first.file);
-    } catch { $('out').innerHTML = '<h2>The page has nobody to talk to</h2><p>Start it with: python -m cli.main serve</p>'; }
+    } catch { $('out').innerHTML = '<h2>The page has nobody to talk to</h2><p>Start it with: infracode serve</p>'; }
   })();
 })();
 </script>

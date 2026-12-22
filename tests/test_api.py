@@ -53,7 +53,10 @@ def test_plan_apply_and_back(client):
 
 
 def test_mistakes_are_explained(client):
-    assert "cannot be read" in client.post("/api/scan", json={"content": "a: [1"}).json()["detail"]
+    detail = client.post("/api/scan", json={"content": "name: x\nresources:\n  a: [1"}).json()["detail"]
+    assert detail.startswith("the template cannot be read at line 3, column 8: ") and "\n" not in detail
+    detail = client.post("/api/scan", json={"content": '{"name": 1 2}', "format": "json"}).json()["detail"]
+    assert detail.startswith("the template cannot be read at line 1, column 12: ")
     answer = client.post("/api/validate", json={"content": "resources:\n  a: {type: aws_vpc}\n"}).json()
     assert answer["valid"] is False and answer["issues"][0]["message"] == "'cidr_block' is missing"
 

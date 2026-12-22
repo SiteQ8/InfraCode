@@ -11,7 +11,7 @@ The latest version on the main branch is the one that gets fixes.
 - The state and the vault are encrypted with AES-256-GCM once `INFRACODE_ENCRYPTION_KEY` is set. Without a key the state is plain JSON, and the vault does not open.
 - The files in `.infracode` can be read by your user only.
 - A value from the vault, or of a variable marked sensitive, does not reach the plan or the state.
-- The web page listens on `127.0.0.1` and refuses requests that use another name for it. It has no sign in, so do not open it to a network.
+- The web page listens on `127.0.0.1` and refuses requests that use another name for it. It has no sign-in, so do not open it to a network.
 - The scan reports passwords and keys that are written in a template.
 
 ## What it does not do

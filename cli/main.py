@@ -150,7 +150,8 @@ def cmd_compliance(args) -> int:
         if report.score is None:
             print(f"{report.name}: none of its {report.total_controls} rules apply to this template")
             continue
-        print(f"{report.name}: {report.passing} met, {report.not_applicable} do not apply, {report.failing} not met{':' if report.failing else ''}")
+        apart = "does not apply" if report.not_applicable == 1 else "do not apply"
+        print(f"{report.name}: {report.passing} met, {report.not_applicable} {apart}, {report.failing} not met{':' if report.failing else ''}")
         for v in report.violations:
             print(f"  {v.severity.title()}: {v.control}  ({v.policy_id}, {v.resource_id})\n    {v.remediation}")
     return int(any(report.failing for report in reports))

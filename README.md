@@ -166,7 +166,7 @@ The engine then calls it in the right order, and leaves out what depends on some
 
 ## Limits
 
-- The web page and its API have no sign in, so they listen on your machine only. Do not open them to a network.
+- The web page and its API have no sign-in, so they listen on your machine only. Do not open them to a network.
 - The state knows what was applied here. It does not know what exists in a cloud, or what somebody changed there by hand.
 - Templates are in a format of their own. It is not Terraform or CloudFormation, and it does not read their files.
 - A clean scan means that none of the twelve mistakes is there. It is not a review of the design.
