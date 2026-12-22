@@ -18,7 +18,7 @@
 
 **Changed**
 - The state is plain JSON without a key, and AES-256-GCM with one. Files of the first version are still read
-- The clauses are from CIS AWS 3.0, NIST SP 800-53 Rev. 5 and PCI DSS 4.0.1
+- The clauses are from CIS AWS 7.1, CIS Kubernetes 2.1, NIST SP 800-53 Rev. 5 and PCI DSS 4.0.1
 - The web page uses the API, needs nothing from the internet, and starts with an example that is wrong on purpose
 - The API listens on this machine only, and no longer writes to the vault
 - `compliance` ends with 1 when a rule is not met

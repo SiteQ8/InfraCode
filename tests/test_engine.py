@@ -371,4 +371,4 @@ def test_the_readme_is_right():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert f"{len(SCHEMAS)} types" in readme
     for rule in SecurityScanner().rules:
-        assert f"| {rule.id} | {rule.title} | {rule.severity.title()} |" in readme, rule.id
+        assert f"| {rule.id} | {rule.title} | {rule.severity.title()} | {', '.join(rule.refs)} |" in readme, rule.id

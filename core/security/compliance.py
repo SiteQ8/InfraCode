@@ -13,7 +13,7 @@ import yaml
 from core.security.checks import allows_everything, as_list, blocks_public_access, literal_secrets, open_ports, reaches
 
 FRAMEWORKS = {
-    "cis_aws": "CIS AWS Foundations Benchmark 3.0",
+    "cis_aws": "CIS AWS Foundations Benchmark 7.1",
     "nist_800_53": "NIST SP 800-53 Rev. 5",
     "pci_dss_v4": "PCI DSS 4.0.1",
 }
@@ -61,16 +61,16 @@ class Policy:
 
 POLICIES = {
     "cis_aws": (
-        Policy("CIS 2.1.4", "Public access to S3 buckets is blocked", "CRITICAL", ("aws_s3_bucket",),
+        Policy("CIS 3.1.4", "Public access to S3 buckets is blocked", "CRITICAL", ("aws_s3_bucket",),
                lambda r, t: r.config.get("acl", "private") == "private" and blocks_public_access(r.config),
                "Set acl to private and turn on the four settings of public_access_block"),
-        Policy("CIS 2.3.1", "RDS instances are encrypted", "HIGH", ("aws_rds_instance", "aws_rds_cluster"),
+        Policy("CIS 3.2.1", "RDS instances are encrypted", "HIGH", ("aws_rds_instance", "aws_rds_cluster"),
                lambda r, t: r.config.get("storage_encrypted") is True or bool(r.config.get("cluster_identifier")),
                "Set storage_encrypted to true"),
-        Policy("CIS 2.3.3", "RDS instances are not public", "CRITICAL", ("aws_rds_instance",),
+        Policy("CIS 3.2.3", "RDS instances are not public", "CRITICAL", ("aws_rds_instance",),
                lambda r, t: r.config.get("publicly_accessible") is not True,
                "Set publicly_accessible to false"),
-        Policy("CIS 5.2", "No security group opens SSH or RDP to the internet", "HIGH", ("aws_security_group",),
+        Policy("CIS 6.3 and 6.4", "No security group opens SSH or RDP to the internet", "HIGH", ("aws_security_group",),
                lambda r, t: not reaches(r, 22, 3389),
                "Allow the addresses of your administrators only"),
     ),
@@ -78,23 +78,24 @@ POLICIES = {
         Policy("AC-3", "Access to storage is enforced", "HIGH", ("aws_s3_bucket",),
                lambda r, t: r.config.get("acl", "private") == "private" and blocks_public_access(r.config),
                "Make the storage private and give access by role"),
-        Policy("AU-2", "Access to storage is logged", "MEDIUM", ("aws_s3_bucket", "gcp_gcs_bucket"),
+        Policy("AU-12", "Access to storage is logged", "MEDIUM", ("aws_s3_bucket", "gcp_gcs_bucket"),
                lambda r, t: bool(r.config.get("logging")),
                "Send the access log to another bucket"),
         Policy("SC-7", "The boundary lets in only web traffic from the internet", "HIGH", FIREWALLS,
                lambda r, t: all(first == last and first in (80, 443) for first, last in open_ports(r)),
                "Close every port to the internet except 80 and 443"),
-        Policy("SC-28", "Data is encrypted where it is stored", "HIGH", ("aws_s3_bucket", "aws_rds_instance", "aws_rds_cluster"),
+        Policy("SC-28(1)", "Data is encrypted where it is stored", "HIGH", ("aws_s3_bucket", "aws_rds_instance", "aws_rds_cluster"),
                lambda r, t: bool(r.config.get("encryption") or r.config.get("storage_encrypted") or r.config.get("cluster_identifier")),
                "Turn on encryption for the bucket or the database"),
     ),
     "pci_dss_v4": (
-        Policy("PCI 1.3", "Inbound traffic is limited to what is needed", "CRITICAL", FIREWALLS,
+        Policy("PCI 1.3.1", "Inbound traffic is limited to what is needed", "CRITICAL", FIREWALLS,
                lambda r, t: all(first == last and first in (80, 443) for first, last in open_ports(r)),
                "Close every port to the internet except 80 and 443"),
-        Policy("PCI 3.5", "Stored card numbers cannot be read", "CRITICAL", ("aws_s3_bucket", "aws_rds_instance", "aws_rds_cluster"),
-               lambda r, t: bool(r.config.get("encryption") or r.config.get("storage_encrypted") or r.config.get("cluster_identifier")),
-               "Turn on encryption for the bucket or the database, and check that the number itself is encrypted too"),
+        # The encryption of a whole disk is not enough for a card number (3.5.1.2), so storage_encrypted answers nothing here.
+        Policy("PCI 3.5.1", "Stored card numbers cannot be read", "CRITICAL", ("aws_s3_bucket",),
+               lambda r, t: bool(r.config.get("encryption")),
+               "Name the encryption of the bucket. In a database, encrypt the number itself and not only the disk"),
         Policy("PCI 7.2", "Roles hold only the rights they need", "HIGH", ("aws_iam_role", "k8s_rbac_role"),
                lambda r, t: not allows_everything([r.config.get("policies"), r.config.get("rules")]),
                "Name the actions and the resources instead of a wildcard"),

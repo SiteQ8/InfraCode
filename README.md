@@ -99,22 +99,24 @@ More examples are in [`templates`](templates), and [`core/modules`](core/modules
 
 | Rule | Mistake | Severity | Asked for by |
 |---|---|---|---|
-| SEC001 | The bucket is open to the public | Critical | CIS AWS 2.1.4, NIST AC-3, PCI DSS 7.2 |
-| SEC002 | The bucket does not say how it is encrypted | Medium | NIST SC-28, PCI DSS 3.5 |
-| SEC003 | Every port is open to the internet | Critical | CIS AWS 5.2, NIST SC-7, PCI DSS 1.3 |
-| SEC004 | SSH or RDP is open to the internet | High | CIS AWS 5.2, NIST AC-17, PCI DSS 1.3 |
-| SEC005 | The database is not encrypted | High | CIS AWS 2.3.1, NIST SC-28, PCI DSS 3.5 |
-| SEC006 | The database can be reached from the internet | Critical | CIS AWS 2.3.3, NIST SC-7, PCI DSS 1.4 |
-| SEC007 | The database stands in one zone | Medium | NIST CP-10 |
+| SEC001 | The bucket is open to the public | Critical | CIS AWS 3.1.4, NIST AC-3, PCI DSS 1.4.4 |
+| SEC002 | The bucket does not say how it is encrypted | Medium | NIST SC-28(1), PCI DSS 3.5.1 |
+| SEC003 | Every port is open to the internet | Critical | CIS AWS 6.3 and 6.4, NIST SC-7, PCI DSS 1.3.1 |
+| SEC004 | SSH or RDP is open to the internet | High | CIS AWS 6.3 and 6.4, NIST AC-17(3), PCI DSS 1.3.1 |
+| SEC005 | The database is not encrypted | High | CIS AWS 3.2.1, NIST SC-28(1) |
+| SEC006 | The database can be reached from the internet | Critical | CIS AWS 3.2.3, NIST SC-7, PCI DSS 1.4.4 |
+| SEC007 | The database stands in one zone | Medium | CIS AWS 3.2.4, NIST CP-10 |
 | SEC008 | The cluster is managed from the internet | High | NIST SC-7 |
-| SEC009 | A container may run as root | High | CIS Kubernetes 5.2, NIST AC-6 |
+| SEC009 | A container may run as root | High | CIS Kubernetes 5.2.7, NIST AC-6 |
 | SEC010 | The namespace has no network policy | Medium | CIS Kubernetes 5.3.2, NIST SC-7 |
-| SEC011 | The storage account accepts HTTP | Medium | NIST SC-8, PCI DSS 4.2 |
-| SEC012 | A password or a key is written in the template | Critical | NIST IA-5, PCI DSS 8.6.2 |
+| SEC011 | The storage account accepts HTTP | Medium | NIST SC-8(1), PCI DSS 4.2.1 |
+| SEC012 | A password or a key is written in the template | Critical | NIST IA-5(7), PCI DSS 8.6.2 |
+
+The numbers are those of the CIS AWS Foundations Benchmark 7.1, the CIS Kubernetes Benchmark 2.1, NIST SP 800-53 Rev. 5 and PCI DSS 4.0.1. CIS gives its rules new numbers from one version to the next, so look for a rule by its title when you use another.
 
 ## Compliance
 
-`infracode compliance` checks four rules from each of the CIS AWS Foundations Benchmark 3.0, NIST SP 800-53 Rev. 5 and PCI DSS 4.0.1. They are the ones a template can answer, and a small part of each framework.
+`infracode compliance` checks four rules from each of the CIS AWS Foundations Benchmark 7.1, NIST SP 800-53 Rev. 5 and PCI DSS 4.0.1. They are the ones a template can answer, and a small part of each framework.
 
 Rules of your own go in a YAML file, and need no code:
 

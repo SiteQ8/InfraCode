@@ -2,10 +2,11 @@
 #
 # field     where to look in the resource; a dot goes one level down, and a list is checked item by item
 # operator  exists, equals, one_of, closed_to_internet (value: ports), has (value: a type in the same namespace)
-name: Cloud rules drawn from the CIS Benchmarks
+name: Cloud rules, seven of the eight from the CIS Benchmarks
 version: "1.1"
 
 policies:
+  # CIS took this one out, because S3 now encrypts every new object by itself
   - id: STORAGE-1
     control: The bucket names its encryption
     severity: MEDIUM
