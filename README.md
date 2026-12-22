@@ -185,9 +185,9 @@ pytest
 
 InfraCode is by [Ali AlEnezi](https://3li.info), a senior security architect in Kuwait who leads security architecture at one of the largest financial institutions in the country and chairs cybersecurity risk committees in the financial sector in Kuwait and the Arabian Gulf.
 
-Its information is used to update his textbook, [Cybersecurity in the Gulf](https://cyberingulf.3li.info/). When an incident comes from a setting that nobody checked, it becomes a rule here and is tried on the example. Then it enters the chapter, with the wrong setting and the right one side by side. It adds:
+Its information is used to update his textbook, [Cybersecurity in the Gulf](https://cyberingulf.3li.info/). A setting that nobody checked and that led to an incident becomes a rule here, and enters the cloud chapter in both its forms, the wrong one and the right one. It adds:
 
-- Twelve mistakes in the settings of a cloud, from the open bucket to the password written in the file, each with its reason and its cure (chapter 8, Network and Cloud Security, Residency and Sovereignty)
+- Twelve mistakes in cloud settings, from the open bucket to the password written in the file, each with its reason and its cure (chapter 8, Network and Cloud Security, Residency and Sovereignty)
 - An exercise on a small shop that is wrong on purpose, which the reader mends until the scan finds nothing (chapter 8, Network and Cloud Security, Residency and Sovereignty)
 - A check that stops a deployment in the pipeline when it finds a serious mistake, with a file to try it on (chapter 9, Application Security and Open Banking)
 - Policy as code in a few lines of a file, checked without any programming (chapter 11, Security Architecture in Practice)
@@ -206,9 +206,9 @@ Its information is used to update his textbook, [Cybersecurity in the Gulf](http
 
 تستخدم معلومات الأداة في تحديث كتابه [«المرجع الخليجي الشامل في الأمن السيبراني»](https://gulfcyber.3li.info/).
 
-حين تقع حادثة سببها إعداد لم يفحصه أحد، تكتب له قاعدة هنا وتجرب على المثال، ثم يدخل الفصل بالإعداد الخطأ والإعداد الصحيح جنبا إلى جنب.
+كل إعداد لم يفحصه أحد فسبب حادثة يصير قاعدة في الأداة، ويدخل فصل السحابة بصورتيه الخطأ والصحيحة.
 
-- فحص يوقف النشر في خط البناء حين يجد خطأ شديدا، ومعه الملف الذي يجرب عليه (الفصل 9، أمن التطبيقات والتطوير الآمن)
+- فحص يوقف النشر في خط البناء حين يجد خطأ شديدا، مع ملف يجرب عليه (الفصل 9، أمن التطبيقات والتطوير الآمن)
 - اثنا عشر خطأ في إعداد السحابة، من المخزن المكشوف إلى كلمة المرور المكتوبة في الملف، ولكل منها سببه وعلاجه (الفصل 10، أمن الحوسبة السحابية)
 - تمرين على متجر صغير في بنيته أخطاء مقصودة، يصلحها القارئ واحدا بعد آخر حتى لا يجد الفحص شيئا (الفصل 10، أمن الحوسبة السحابية)
 - السياسة كشفرة في بضعة أسطر من ملف، تفحص آليا ولا تحتاج إلى برمجة (الفصل 13، المعمارية الأمنية)
