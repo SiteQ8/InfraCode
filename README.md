@@ -1,19 +1,16 @@
-<!-- logo -->
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="about/logo-dark.svg">
-    <img src="about/logo.svg" height="84" alt="InfraCode">
-  </picture>
-</p>
-<!-- /logo -->
+# <img src="about/mark.svg" width="36" height="36" alt="" align="center"> InfraCode
 
-# InfraCode
+<!-- film -->
+![Ten seconds of InfraCode: a password, a public database and an open bucket are mended in the file one by one, and the score climbs from 0 to 20, 45 and 70](about/flow.gif)
+
+Write your cloud setup in a file and find its mistakes before anything is created.
+
+**[How it works](https://github.3li.info/infracode/)** | [بالعربية](#بالعربية)
+<!-- /film -->
 
 InfraCode reads a description of infrastructure in YAML or JSON, checks it, shows what would change, and looks for the security mistakes in it. It knows 38 types of resource from AWS, Azure, Google Cloud and Kubernetes.
 
 **It creates nothing in a cloud.** `apply` writes to a local state what a provider would have done. That makes it a safe place to learn how infrastructure as code works, to teach it, and to try a design and its security rules before the real thing is written in Terraform or another tool.
-
-![The web page of InfraCode: on the left a template of a small shop, on the right its score of 0 of 100 and the mistakes, the worst first](screenshot.png)
 
 ## Run it
 
@@ -179,39 +176,31 @@ pytest
 ```
 
 <!-- about -->
-## The author and the book
+## In my textbook
 
-<a href="https://cyberingulf.3li.info/"><img src="about/books-en.webp" width="360" align="right" alt="The two books standing side by side, the English textbook in front and the Arabic reference behind it"></a>
+<a href="https://cyberingulf.3li.info/"><img src="about/books-en.webp" width="280" align="right" alt="The two books standing side by side, the English textbook in front and the Arabic reference behind it"></a>
 
-InfraCode is by [Ali AlEnezi](https://3li.info), a senior security architect in Kuwait who leads security architecture at one of the largest financial institutions in the country and chairs cybersecurity risk committees in the financial sector in Kuwait and the Arabian Gulf.
+The cloud section of my textbook, [Cybersecurity in the Gulf](https://cyberingulf.3li.info/), describes tools that search what is already running for misconfigured storage, open security groups and unencrypted volumes. InfraCode looks for the same three one step earlier, in the file.
 
-Its information is used to update his textbook, [Cybersecurity in the Gulf](https://cyberingulf.3li.info/). A setting that nobody checked and that led to an incident becomes a rule here, and enters the cloud chapter in both its forms, the wrong one and the right one. It adds:
-
-- Twelve mistakes in cloud settings, from the open bucket to the password written in the file, each with its reason and its cure (chapter 8, Network and Cloud Security, Residency and Sovereignty)
-- An exercise on a small shop that is wrong on purpose, which the reader mends until the scan finds nothing (chapter 8, Network and Cloud Security, Residency and Sovereignty)
-- A check that stops a deployment in the pipeline when it finds a serious mistake, with a file to try it on (chapter 9, Application Security and Open Banking)
-- Policy as code in a few lines of a file, checked without any programming (chapter 11, Security Architecture in Practice)
+InfraCode is the work of [Ali AlEnezi](https://3li.info), a senior security architect in Kuwait. [My other tools](https://github.3li.info/)
 
 <br clear="both">
 
 <div dir="rtl">
 
-## عن الأداة والكتاب
+## بالعربية
 
-<a href="https://gulfcyber.3li.info/"><img src="about/books-ar.webp" width="360" align="left" alt="الكتابان واقفان جنبا إلى جنب، المرجع العربي في الأمام والكتاب الإنجليزي خلفه"></a>
+<!-- film-ar -->
+اكتب بنيتك السحابية في ملف واكتشف أخطاءها قبل أن تنشئ شيئا.
 
-أداة تقرأ وصف البنية التحتية من ملف فتدققه وتعرض ما سيتغير وتكشف أخطاءه الأمنية، ولا تنشئ شيئا في السحابة، لذلك تصلح لمن يتعلم البنية التحتية كشفرة أو يعلمها أو يجرب تصميما قبل تنفيذه.
+**[شرحها](https://github.3li.info/infracode/ar/)**
+<!-- /film-ar -->
 
-الأداة من إعداد [علي العنزي](https://3li.info)، وهو مهندس وقيادي في أمن المعلومات يقود هندسة الأمن في إحدى كبرى المؤسسات المالية في الكويت، ويرأس لجانا لمخاطر الأمن السيبراني في القطاع المالي في الكويت والخليج العربي.
+<a href="https://gulfcyber.3li.info/"><img src="about/books-ar.webp" width="280" align="left" alt="الكتابان واقفان جنبا إلى جنب، المرجع العربي في الأمام والكتاب الإنجليزي خلفه"></a>
 
-تستخدم معلومات الأداة في تحديث كتابه [«المرجع الخليجي الشامل في الأمن السيبراني»](https://gulfcyber.3li.info/).
+في فصل الحوسبة السحابية من كتابي [«المرجع الخليجي الشامل في الأمن السيبراني»](https://gulfcyber.3li.info/) أن التهيئة الخاطئة هي السبب الأول للحوادث السحابية، وأن الخطأ يكتشف بعد وقوعه أو يمنع قبله، والمتجر الذي في هذا المستودع تمرين على منعه.
 
-كل إعداد لم يفحصه أحد فسبب حادثة يصير قاعدة في الأداة، ويدخل فصل السحابة بصورتيه الخطأ والصحيحة.
-
-- فحص يوقف النشر في خط البناء حين يجد خطأ شديدا، مع ملف يجرب عليه (الفصل 9، أمن التطبيقات والتطوير الآمن)
-- اثنا عشر خطأ في إعداد السحابة، من المخزن المكشوف إلى كلمة المرور المكتوبة في الملف، ولكل منها سببه وعلاجه (الفصل 10، أمن الحوسبة السحابية)
-- تمرين على متجر صغير في بنيته أخطاء مقصودة، يصلحها القارئ واحدا بعد آخر حتى لا يجد الفحص شيئا (الفصل 10، أمن الحوسبة السحابية)
-- السياسة كشفرة في بضعة أسطر من ملف، تفحص آليا ولا تحتاج إلى برمجة (الفصل 13، المعمارية الأمنية)
+&rlm;InfraCode من عمل [علي العنزي](https://3li.info)، وهو مهندس وقيادي في أمن المعلومات في الكويت، و[هذه بقية أدواتي](https://github.3li.info/ar/).
 
 <br clear="both">
 

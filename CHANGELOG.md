@@ -20,6 +20,7 @@
 - The state is plain JSON without a key, and AES-256-GCM with one. Files of the first version are still read
 - The clauses are from CIS AWS 7.1, CIS Kubernetes 2.1, NIST SP 800-53 Rev. 5 and PCI DSS 4.0.1
 - The web page uses the API, needs nothing from the internet, starts with an example that is wrong on purpose, and can be read on a phone
+- The web page is white with one blue, the file on one side and what it says on the other, and red is kept for what is critical or high
 - A template that cannot be read is explained by its line and column
 - The API listens on this machine only, and no longer writes to the vault
 - `compliance` ends with 1 when a rule is not met
